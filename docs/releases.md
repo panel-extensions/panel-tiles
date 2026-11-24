@@ -1,5 +1,27 @@
 # Releases
 
+## Version 0.6.0
+
+### New Features
+
+- **Rows layout mode**: `layout_mode="rows"` is an opt-in alternative to the default masonry packing. Tiles fill each row left to right in list order and a row is as tall as its tallest tile, so moving or resizing one tile no longer makes unrelated tiles jump into holes further up. Dragging is decided by the edge leading the drag rather than by how much tiles overlap, so a tile passes its neighbour after a much shorter drag, including fast ones. Widening a tile in a full row moves the boundary with its neighbour like a split pane instead of pushing the following tiles onto the next row; set `row_resize="wrap"` for the overflow behaviour instead. The `layout`, `responsive_layouts` and `reference_width` formats are unchanged. ([#21](https://github.com/panel-extensions/panel-tiles/pull/21), [#23](https://github.com/panel-extensions/panel-tiles/pull/23), [#27](https://github.com/panel-extensions/panel-tiles/pull/27))
+- **Column and row snapping**: `columns` and `row_height` add column lines and height steps to the resize snap targets in either layout mode. Both are off by default and widths are still stored as percentages. ([#21](https://github.com/panel-extensions/panel-tiles/pull/21))
+- **Selection**: `selected` holds the index of the tile last clicked, focused, dragged or resized. On an editable grid the selected tile is outlined, including when `selected` is set from Python. The index follows its tile when `objects` changes and it resets to `None` when the tile is removed or closed. ([#21](https://github.com/panel-extensions/panel-tiles/pull/21))
+- **Breakpoint control from Python**: `preview_band` sets or reads the breakpoint band being previewed and edited, and `show_breakpoint_toolbar=False` hides the built-in chips so an app can supply its own. A forced band is laid out at a width inside that band, so previewing the desktop layout on a narrow grid shows and edits the authored layout. ([#22](https://github.com/panel-extensions/panel-tiles/pull/22))
+- A dashed placeholder previews where a dragged tile will land, and dragging near the edge of the window or a scrolling parent scrolls it. ([#21](https://github.com/panel-extensions/panel-tiles/pull/21))
+- The card padding can be themed with the `--tile-padding` CSS variable. ([#25](https://github.com/panel-extensions/panel-tiles/pull/25))
+
+### Bug Fixes
+
+- A tile whose layout entry has no `height` no longer collapses when another tile has a layout entry; it keeps the size measured from its content. Tiles added after the first render are measured once their content has rendered, instead of coming out as thin strips. ([#24](https://github.com/panel-extensions/panel-tiles/pull/24))
+- Turning `editable` off during a resize ends the resize where it is and clears the outlines, ghost and row marker, which previously stayed in view mode and kept following the pointer. ([#25](https://github.com/panel-extensions/panel-tiles/pull/25))
+- Tiles in every grid on a page can be resized; previously only the grid rendered last could. ([#25](https://github.com/panel-extensions/panel-tiles/pull/25))
+- A tile widened to its minimum width takes the room from the other tiles in its row instead of pushing the last tile onto the next row. ([#26](https://github.com/panel-extensions/panel-tiles/pull/26))
+- A tile hidden with the close button is recorded as hidden in the exported layout. ([#21](https://github.com/panel-extensions/panel-tiles/pull/21))
+- A drag commits the layout once instead of on every intermediate move, and a resize triggers far fewer relayouts while the pointer moves. ([#21](https://github.com/panel-extensions/panel-tiles/pull/21))
+
+---
+
 ## Version 0.5.3
 
 ### Bug Fixes
