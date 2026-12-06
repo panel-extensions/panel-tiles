@@ -68,6 +68,21 @@ def test_grid_shows_other_tiles_when_one_fails_to_render(page):
     wait_until(lambda: items.evaluate_all("(els) => els.map((el) => el.style.opacity)") == ["", ""], page)
 
 
+def test_grid_removed_from_the_page_is_destroyed(page):
+    grid = TileGrid(objects=[Markdown("Tile")], editable=False, local_save=False)
+    layout = Column(grid)
+
+    serve_component(page, layout)
+
+    container = page.locator(".muuri-grid")
+    expect(container).to_have_class(re.compile(r"\bmuuri\b"))
+    container.evaluate("(el) => { window.__removed_grid = el }")
+    layout.objects = [Markdown("Replaced")]
+
+    expect(page.locator(".muuri-grid")).to_have_count(0)
+    wait_until(lambda: not page.evaluate("() => window.__removed_grid.classList.contains('muuri')"), page)
+
+
 def test_grid_renders_children_and_handles(page):
     grid = TileGrid(
         objects=[
