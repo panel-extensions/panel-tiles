@@ -83,6 +83,25 @@ def test_grid_removed_from_the_page_is_destroyed(page):
     wait_until(lambda: not page.evaluate("() => window.__removed_grid.classList.contains('muuri')"), page)
 
 
+def test_grid_shown_again_after_removal_lays_out_its_tiles(page):
+    grid = TileGrid(objects=[Markdown("A"), Markdown("B")], editable=False, local_save=False)
+    layout = Column(grid)
+
+    msgs, _ = serve_component(page, layout)
+
+    expect(page.locator(".muuri-grid")).to_have_class(re.compile(r"\bmuuri\b"))
+    layout.objects = [Markdown("Replaced")]
+    expect(page.locator(".muuri-grid")).to_have_count(0)
+
+    layout.objects = [grid]
+
+    expect(page.locator(".muuri-grid")).to_have_class(re.compile(r"\bmuuri\b"))
+    items = page.locator(".muuri-grid-item")
+    expect(items).to_have_count(len(grid.objects))
+    wait_until(lambda: items.nth(0).bounding_box() != items.nth(1).bounding_box(), page)
+    assert [msg for msg in msgs if msg.type == "error"] == []
+
+
 def test_grid_renders_children_and_handles(page):
     grid = TileGrid(
         objects=[
