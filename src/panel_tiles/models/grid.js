@@ -921,6 +921,9 @@ export async function render({model, el, view}) {
   model.on("remove", () => {
     window.removeEventListener("resize", onWindowResize, true)
     observer.disconnect()
+    // Muuri keeps every grid in a module-level registry until it is destroyed,
+    // and the grid's callbacks hold this view and every tile's view.
+    grid.destroy()
   })
   // Anchored at the press, since a fast drag may reach its target by the first sort check.
   grid.on("dragStart", (_, event) => { heading = event ? startHeading(event) : null })
