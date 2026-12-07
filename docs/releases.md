@@ -1,5 +1,11 @@
 # Releases
 
+## Version 0.6.1
+
+### Bug Fixes
+
+- Removing a grid from the page now releases it. Every removed grid used to stay registered with the Muuri layout library together with all of its views, so an app that swaps grids in and out leaked memory in the browser on every swap: about 7.6 MB per round trip for a dashboard, growing a tab to 1.8 GB over half an hour. The grid is now destroyed when its view is removed. ([#29](https://github.com/panel-extensions/panel-tiles/pull/29))
+
 ## Version 0.6.0
 
 ### New Features
