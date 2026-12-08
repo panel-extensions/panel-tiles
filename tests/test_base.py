@@ -266,3 +266,24 @@ def test_grid_remove_message_updates_selected():
 
     assert grid.selected == 2
     assert grid.objects[2] is tiles[3]
+
+
+def test_grid_gap_defaults_to_none():
+    grid = TileGrid(objects=[Markdown("A")])
+
+    assert grid.gap is None
+    assert grid.get_root().data.gap is None
+
+
+def test_grid_gap_serializes_and_updates():
+    grid = TileGrid(objects=[Markdown("A")], gap=12)
+    model = grid.get_root()
+
+    assert model.data.gap == 12
+    grid.gap = 0
+    assert model.data.gap == 0
+
+
+def test_grid_gap_rejects_negative_values():
+    with pytest.raises(ValueError):
+        TileGrid(objects=[Markdown("A")], gap=-1)

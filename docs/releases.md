@@ -1,5 +1,12 @@
 # Releases
 
+## Version 0.7.0
+
+### New Features
+
+- **Gap**: `gap` sets the space in pixels between neighbouring tiles and between the tiles and the edge of the grid, e.g. `gap=12`. Left unset, tiles stay 20px apart and 10px from the edge as before. ([#31](https://github.com/panel-extensions/panel-tiles/pull/31))
+- **Content-sized tiles follow their content**: a tile whose layout entry has no `height` is measured again whenever its content changes size, for example when text wraps onto more lines as the tile narrows or content is added after the tile was created, and the grid lays out again so the tile is not clipped and the tiles below move. Such a tile exports `"height": None` in `layout` until its height is dragged, so a saved layout keeps it content-sized. Layouts that store a height load as before. ([#31](https://github.com/panel-extensions/panel-tiles/pull/31))
+
 ## Version 0.6.1
 
 ### Bug Fixes

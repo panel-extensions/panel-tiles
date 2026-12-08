@@ -76,10 +76,10 @@
     color-mix(in srgb, var(--panel-shadow-color, black) 15%, transparent) 0px 1px 3px 1px
   );
   display: block;
-  margin: 10px;
+  margin: calc(var(--tile-gap, 20px) / 2);
   padding: var(--tile-padding, 5px);
   position: absolute;
-  width: calc(100% - 30px);
+  width: calc(100% - var(--tile-gap, 20px) - 10px);
   z-index: 1;
   overflow: auto;
 }

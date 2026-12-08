@@ -54,7 +54,9 @@ function exportLayout(grid, modelIds) {
     const modelIdx = modelIds.indexOf(dataId)
     if (modelIdx === -1) { continue }
     let height = el.style.height.slice(0, -2)
-    if (!height) {
+    if (el.hasAttribute(CONTENT_HEIGHT)) {
+      height = null
+    } else if (!height) {
       const {top, bottom} = item.getMargin()
       height = item.getHeight() - top - bottom
     } else {
@@ -70,9 +72,9 @@ function exportLayout(grid, modelIds) {
 }
 
 // Tile percentages resolve against the fractional width, which clientWidth rounds.
-function gridWidth(grid) {
+function gridWidth(grid, style = null) {
   const el = grid.getElement()
-  const style = getComputedStyle(el)
+  style = style ?? getComputedStyle(el)
   return el.getBoundingClientRect().width - (parseFloat(style.borderLeftWidth) || 0) - (parseFloat(style.borderRightWidth) || 0)
 }
 
@@ -102,7 +104,9 @@ function clampWidthForItem(grid, el, width) {
 // A width fitted to the tile's row (see `fitRows`) replaces raising the tile
 // to its minimum on its own, which would push the row past the container.
 function applyDisplayWidth(grid, el, minColWidth) {
-  const containerWidth = gridWidth(grid)
+  const style = getComputedStyle(grid.getElement())
+  const gap = parseFloat(style.getPropertyValue("--tile-gap"))
+  const containerWidth = gridWidth(grid, style)
   const fitted = parseFloat(el.getAttribute("data-fit-width"))
   let display = fitted || parseFloat(el.getAttribute("data-width")) || 100
   if (containerWidth > 0) {
@@ -118,7 +122,7 @@ function applyDisplayWidth(grid, el, minColWidth) {
       if (display > maxPct) { display = maxPct }
     }
   }
-  const width = `calc(${display}% - 20px)`
+  const width = `calc(${display}% - ${Number.isFinite(gap) ? gap : DEFAULT_GAP}px)`
   if (el.style.width === width) { return false }
   el.style.width = width
   return true
@@ -131,6 +135,7 @@ function resizeToSpec(grid, el, spec, minColWidth) {
   const autoWidth = parseFloat(el.getAttribute("data-auto-width")) || 100
   const autoHeight = parseFloat(el.getAttribute("data-auto-height")) || null
   resizeItem(grid, el, spec?.width ?? autoWidth, spec?.height ?? autoHeight, minColWidth, false)
+  el.toggleAttribute(CONTENT_HEIGHT, spec?.height == null)
 }
 
 function resizeItem(grid, el, width, height, minColWidth, notify=true) {
@@ -229,6 +234,10 @@ function childrenReady(view) {
 }
 
 const SNAP_RANGE = 50
+const DEFAULT_GAP = 20
+// Marks a tile whose height follows its content rather than its layout entry.
+const CONTENT_HEIGHT = "data-content-height"
+const REMEASURE_MS = 50
 // interact's `restrictSize` minimum for a tile's border box.
 const MIN_TILE_WIDTH = 100
 const RESIZE_NOTIFY_MS = 100
@@ -474,6 +483,7 @@ function make_editable(model, container, grid, state, onCommit, onSelect) {
           height = parseFloat(height);
         }
         const width = parseFloat(el.getAttribute("data-width")) || 100
+        resizeStart.height = el.getBoundingClientRect().height
         undo_stack.push({action: "resize", item, width, height})
       },
       move(ev) {
@@ -513,8 +523,14 @@ function make_editable(model, container, grid, state, onCommit, onSelect) {
       end(ev) {
         state.interacting = false
         interaction = null
-        const decision = resizeStart?.el === ev.target ? resizeStart.decision : null
+        const ours = resizeStart?.el === ev.target
+        const decision = ours ? resizeStart.decision : null
         const plan = decision ? resizeStart.plan : null
+        // A tile sized by its content keeps following it unless its height was dragged.
+        const contentHeight = ev.target.hasAttribute(CONTENT_HEIGHT)
+        if (contentHeight && (!ours || Math.abs(ev.target.getBoundingClientRect().height - resizeStart.height) >= 1)) {
+          ev.target.removeAttribute(CONTENT_HEIGHT)
+        }
         resizeStart = null
         clearResizeState()
         if (decision?.state === "overflow") {
@@ -674,6 +690,23 @@ export async function render({model, el, view}) {
   applyElevation(model.elevation)
   model.on("elevation", () => applyElevation(model.elevation))
   model.on("card", () => container.classList.toggle("muuri-no-card", !model.card))
+
+  // Each tile's margin is half the gap, so the grid's edge needs another half.
+  // Muuri lays tiles out inside the grid's border but over its padding, so the
+  // edge is a transparent border.
+  function applyGap() {
+    const gap = model.gap ?? DEFAULT_GAP
+    const inset = model.gap == null ? 0 : gap / 2
+    container.style.setProperty("--tile-gap", `${gap}px`)
+    if (inset > 0) {
+      container.style.border = `${inset}px solid transparent`
+      container.style.boxSizing = "border-box"
+    } else {
+      container.style.removeProperty("border")
+      container.style.removeProperty("box-sizing")
+    }
+  }
+  applyGap()
 
   let nextId = 0
   const ids = []
@@ -918,9 +951,71 @@ export async function render({model, el, view}) {
     if (shown) { onShown() } else { onResize(true) }
   })
   observer.observe(container)
+
+  // Tiles sized by their content follow it: text that wraps as the tile
+  // narrows, or content added after the tile was created.
+  const observed = new Map()
+  let remeasureTimer = null
+  const contentObserver = new ResizeObserver(() => {
+    if (remeasureTimer === null) { remeasureTimer = setTimeout(remeasure, REMEASURE_MS) }
+  })
+
+  function observeContent(item_el, child, child_model) {
+    const current = observed.get(item_el)
+    if (current?.child !== child) {
+      if (current) { contentObserver.unobserve(current.child) }
+      contentObserver.observe(child)
+    }
+    observed.set(item_el, {child, child_model})
+  }
+
+  function unobserveContent(item_el) {
+    const current = observed.get(item_el)
+    if (!current) { return }
+    contentObserver.unobserve(current.child)
+    observed.delete(item_el)
+  }
+
+  function remeasure() {
+    remeasureTimer = null
+    if (isHidden()) { return }
+    if (state.interacting) {
+      remeasureTimer = setTimeout(remeasure, REMEASURE_MS)
+      return
+    }
+    let changed = false
+    for (const [item_el, {child, child_model}] of observed) {
+      if (!item_el.hasAttribute(CONTENT_HEIGHT) || !item_el.isConnected || !grid.getItem(item_el)?.isVisible()) { continue }
+      const previous = item_el.style.height
+      item_el.style.height = ""
+      const height = getInitialHeight(child, child_model, item_el)
+      if (!height) {
+        item_el.style.height = previous
+        continue
+      }
+      item_el.setAttribute("data-auto-height", height.toString())
+      item_el.style.height = `${height}px`
+      changed = changed || item_el.style.height !== previous
+    }
+    if (changed && !refreshLayout()) {
+      grid.refreshItems()
+      grid.layout()
+    }
+  }
+
+  model.on("gap", () => {
+    applyGap()
+    fitDisplayWidths()
+    grid.refreshItems()
+    if (!refreshLayout(true)) { grid.layout() }
+  })
+
   model.on("remove", () => {
     window.removeEventListener("resize", onWindowResize, true)
     observer.disconnect()
+    contentObserver.disconnect()
+    observed.clear()
+    clearTimeout(remeasureTimer)
     // Muuri keeps every grid in a module-level registry until it is destroyed,
     // and the grid's callbacks hold this view and every tile's view.
     grid.destroy()
@@ -1199,6 +1294,7 @@ export async function render({model, el, view}) {
       if (next_model_ids.has(mid)) { continue }
       model_id_to_item.delete(mid)
       unsized.delete(item)
+      unobserveContent(item)
       for (const [child, it] of child_to_item.entries()) {
         if (it === item) { child_to_item.delete(child); break }
       }
@@ -1237,6 +1333,7 @@ export async function render({model, el, view}) {
           existing.removeAttribute("data-max-width")
         }
         child_to_item.set(child, existing)
+        observeContent(existing, child, child_model)
         continue
       }
       const item = create_item(child)
@@ -1248,6 +1345,7 @@ export async function render({model, el, view}) {
         item.setAttribute("data-max-width", child_model.max_width.toString())
       }
       container.appendChild(item)
+      observeContent(item, child, child_model)
       if (mid) { model_id_to_item.set(mid, item) }
       added.push(item)
       added_models.push(child_model)
