@@ -68,7 +68,8 @@ def assert_spacing(page, between, edge):
         expected = {"left": edge, "right": edge, "top": edge, "bottom": edge, "between": between, "below": between}
         return all(abs(gaps[k] - v) <= 1 for k, v in expected.items())
 
-    wait_until(matches, page)
+    # Each attempt waits for four boxes to settle.
+    wait_until(matches, page, timeout=10000)
 
 
 @pytest.mark.parametrize("viewport", [390, 1024, 1440])
@@ -186,6 +187,74 @@ def test_content_sized_tile_exports_no_height(page):
 
     wait_until(lambda: grid.layout and grid.layout[1]["height"] > 120, page)
     assert grid.layout[0]["height"] is None
+
+
+def drag_resize_handle(page, item, dx, dy):
+    box = item.locator(".muuri-handle.resize").bounding_box()
+    x, y = box["x"] + 8, box["y"] + 8
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + dx, y + dy, steps=5)
+    page.mouse.up()
+
+
+def test_height_drag_gives_a_content_sized_tile_a_height(page):
+    grid = TileGrid(objects=[Markdown("A")], layout=[{"width": 50}], local_save=False, width=600)
+    serve_component(page, grid)
+    item = page.locator(".muuri-grid-item").first
+    settled_box(page, item)
+
+    drag_resize_handle(page, item, 0, 50)
+
+    wait_until(lambda: grid.layout and grid.layout[0].get("height") is not None, page)
+    height = grid.layout[0]["height"]
+
+    # An explicit height no longer follows the content.
+    grid.objects[0].object = "\n\n".join(f"Paragraph {i}" for i in range(12))
+    page.wait_for_timeout(500)
+    assert abs(settled_box(page, item)["height"] - height) <= 1
+
+
+def test_width_drag_keeps_a_tile_content_sized(page):
+    # The tall neighbour's bottom edge is within snapping range of A's, so the
+    # sideways drag snaps A's height without the pointer moving vertically.
+    grid = TileGrid(
+        objects=[Markdown("A"), Markdown("B")],
+        layout=[{"width": 30}, {"width": 40, "height": 120}],
+        local_save=False,
+        width=1000,
+    )
+    serve_component(page, grid)
+    items = page.locator(".muuri-grid-item")
+    expect(items).to_have_count(2)
+    before = settled_box(page, items.nth(0))
+
+    drag_resize_handle(page, items.nth(0), 60, 0)
+
+    wait_until(lambda: grid.layout and grid.layout[0]["width"] > 30, page)
+    assert grid.layout[0]["height"] is None
+    wait_until(lambda: abs(settled_box(page, items.nth(0))["height"] - before["height"]) <= 1, page)
+
+
+def test_row_fitting_uses_the_measured_height_of_content_sized_tiles(page):
+    # A is far shorter than the 200px assumed for a tile without a height, so C
+    # starts a row of its own under B and keeps its authored width.
+    grid = TileGrid(
+        objects=[Markdown("A", min_width=400), Markdown("B"), Markdown("C")],
+        layout=[{"width": 30}, {"width": 70, "height": 100}, {"width": 70, "height": 100}],
+        editable=False,
+        local_save=False,
+        responsive_mode="scale",
+        width=1000,
+    )
+    serve_component(page, grid)
+    items = page.locator(".muuri-grid-item")
+    expect(items).to_have_count(3)
+    item_boxes(page, items)
+
+    c = items.nth(2)
+    assert c.evaluate("el => el.style.width") == "calc(70% - 20px)"
+    assert c.get_attribute("data-fit-width") is None
 
 
 # Counts the targets observed by ResizeObservers inside a TileGrid.

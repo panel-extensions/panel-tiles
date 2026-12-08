@@ -238,6 +238,8 @@ const DEFAULT_GAP = 20
 // Marks a tile whose height follows its content rather than its layout entry.
 const CONTENT_HEIGHT = "data-content-height"
 const REMEASURE_MS = 50
+// Vertical pointer travel below this is jitter in a sideways drag, not a height change.
+const HEIGHT_DRAG_MIN = 4
 // interact's `restrictSize` minimum for a tile's border box.
 const MIN_TILE_WIDTH = 100
 const RESIZE_NOTIFY_MS = 100
@@ -415,13 +417,15 @@ function make_editable(model, container, grid, state, onCommit, onSelect) {
     const item = grid.getItem(el)
     const margin = item.getMargin()
     press = {
-      el, pointerId: e.pointerId, x: e.clientX, moved: false, plan: rowPlan(el),
+      el, pointerId: e.pointerId, x: e.clientX, y: e.clientY, moved: false, rise: 0, plan: rowPlan(el),
       border: el.getBoundingClientRect().width, outer: item.getWidth() + margin.left + margin.right,
     }
   }
 
   function onPointerMove(e) {
-    if (!press || Math.abs(e.clientX - press.x) < 1) { return }
+    if (!press) { return }
+    press.rise = Math.max(press.rise, Math.abs(e.clientY - press.y))
+    if (Math.abs(e.clientX - press.x) < 1) { return }
     press.moved = true
     const {el, plan} = press
     // Once the size changes interact's move handler takes over; a split never holds the size at the row end.
@@ -483,7 +487,8 @@ function make_editable(model, container, grid, state, onCommit, onSelect) {
           height = parseFloat(height);
         }
         const width = parseFloat(el.getAttribute("data-width")) || 100
-        resizeStart.height = el.getBoundingClientRect().height
+        resizeStart.press = press?.el === el ? press : null
+        resizeStart.styleHeight = el.style.height
         undo_stack.push({action: "resize", item, width, height})
       },
       move(ev) {
@@ -526,10 +531,15 @@ function make_editable(model, container, grid, state, onCommit, onSelect) {
         const ours = resizeStart?.el === ev.target
         const decision = ours ? resizeStart.decision : null
         const plan = decision ? resizeStart.plan : null
-        // A tile sized by its content keeps following it unless its height was dragged.
-        const contentHeight = ev.target.hasAttribute(CONTENT_HEIGHT)
-        if (contentHeight && (!ours || Math.abs(ev.target.getBoundingClientRect().height - resizeStart.height) >= 1)) {
-          ev.target.removeAttribute(CONTENT_HEIGHT)
+        // A tile sized by its content keeps following it unless the pointer
+        // dragged its height: the snapped rect also changes height when a
+        // sideways drag snaps the bottom edge to a neighbour's.
+        if (ev.target.hasAttribute(CONTENT_HEIGHT)) {
+          if (ours && (resizeStart.press?.rise ?? Infinity) >= HEIGHT_DRAG_MIN) {
+            ev.target.removeAttribute(CONTENT_HEIGHT)
+          } else if (ours) {
+            ev.target.style.height = resizeStart.styleHeight
+          }
         }
         resizeStart = null
         clearResizeState()
@@ -811,13 +821,10 @@ export async function render({model, el, view}) {
     if (!items.length || !(width > 0)) { return false }
     if (!state.interacting) {
       const layout = exportLayout(grid, ids)
-      const minWidths = []
-      for (let i = 0; i < ids.length; i++) {
-        const itemEl = itemElement(i)
-        const min = Math.max(model.min_col_width || 0, parseFloat(itemEl?.getAttribute("data-min-width")) || 0)
-        minWidths[i] = (min / width) * 100
-      }
-      const fitted = fitRows(layout, {minWidths, packing: model.layout_mode})
+      const {minWidths, heights} = measure()
+      for (let i = 0; i < ids.length; i++) { minWidths[i] = (minWidths[i] / width) * 100 }
+      // Content-sized tiles export no height, so rows are packed with the heights they show.
+      const fitted = fitRows(layout, {minWidths, heights, packing: model.layout_mode})
       for (let i = 0; i < ids.length; i++) {
         const itemEl = itemElement(i)
         if (!itemEl) { continue }
@@ -955,8 +962,10 @@ export async function render({model, el, view}) {
   // Tiles sized by their content follow it: text that wraps as the tile
   // narrows, or content added after the tile was created.
   const observed = new Map()
+  const dirty = new Set()
   let remeasureTimer = null
-  const contentObserver = new ResizeObserver(() => {
+  const contentObserver = new ResizeObserver((entries) => {
+    for (const entry of entries) { dirty.add(entry.target) }
     if (remeasureTimer === null) { remeasureTimer = setTimeout(remeasure, REMEASURE_MS) }
   })
 
@@ -973,6 +982,7 @@ export async function render({model, el, view}) {
     const current = observed.get(item_el)
     if (!current) { return }
     contentObserver.unobserve(current.child)
+    dirty.delete(current.child)
     observed.delete(item_el)
   }
 
@@ -983,12 +993,19 @@ export async function render({model, el, view}) {
       remeasureTimer = setTimeout(remeasure, REMEASURE_MS)
       return
     }
-    let changed = false
+    const tiles = []
     for (const [item_el, {child, child_model}] of observed) {
+      if (!dirty.has(child)) { continue }
       if (!item_el.hasAttribute(CONTENT_HEIGHT) || !item_el.isConnected || !grid.getItem(item_el)?.isVisible()) { continue }
-      const previous = item_el.style.height
-      item_el.style.height = ""
-      const height = getInitialHeight(child, child_model, item_el)
+      tiles.push({item_el, child, child_model, previous: item_el.style.height})
+    }
+    dirty.clear()
+    // Tiles are absolutely positioned, so clearing every height before reading
+    // any of them costs a single forced layout.
+    for (const tile of tiles) { tile.item_el.style.height = "" }
+    for (const tile of tiles) { tile.height = getInitialHeight(tile.child, tile.child_model, tile.item_el) }
+    let changed = false
+    for (const {item_el, height, previous} of tiles) {
       if (!height) {
         item_el.style.height = previous
         continue
@@ -1015,6 +1032,7 @@ export async function render({model, el, view}) {
     observer.disconnect()
     contentObserver.disconnect()
     observed.clear()
+    dirty.clear()
     clearTimeout(remeasureTimer)
     // Muuri keeps every grid in a module-level registry until it is destroyed,
     // and the grid's callbacks hold this view and every tile's view.
