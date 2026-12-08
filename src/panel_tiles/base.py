@@ -61,6 +61,16 @@ class TileGrid(JSComponent, ListLike):
 
     elevation = param.Integer(default=3, bounds=(0, 20))
 
+    gap = param.Integer(
+        default=None,
+        bounds=(0, None),
+        allow_None=True,
+        doc="""
+        Space in pixels between neighbouring tiles and between the tiles and
+        the edge of the grid. When unset, tiles are 20px apart and 10px from
+        the edge.""",
+    )
+
     fill_gaps = param.Boolean(
         default=True,
         doc="""
@@ -170,7 +180,9 @@ class TileGrid(JSComponent, ListLike):
         default=[],
         doc="""
         The authored layout, one dict per tile with `index`, `width` (percent),
-        `height` (px) and `visible`. Narrower containers derive their layout
+        `height` (px) and `visible`. A tile whose `height` is None or left out
+        is sized to its content and follows it as the content grows or
+        shrinks. Narrower containers derive their layout
         from it (see `responsive_mode`); it is only modified by edits made
         while the authored layout itself is displayed.""",
     )

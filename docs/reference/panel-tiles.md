@@ -15,6 +15,7 @@ from panel_tiles import TileGrid
 | `editable` | `bool` | `True` | Whether tiles can be dragged and resized by the user. |
 | `layout` | `list[dict]` | `[]` | Layout specification for each tile. Each entry is a dict with keys `width` (percent), `height` (pixels), `visible` (bool), and `index` (position). Applied on initial render and when updated programmatically. |
 | `close_action` | `None \| "hide" \| "remove"` | `None` | Controls the close button behavior. `None` hides the close button entirely. `"hide"` hides the tile visually (it remains in `objects`). `"remove"` deletes the tile from `objects` on the server. |
+| `gap` | `int \| None` | `None` | Space in pixels between neighbouring tiles and between the tiles and the edge of the grid, e.g. `12`. An int sets both spacings to the same value. `None` keeps tiles 20px apart and 10px from the edge. |
 | `fill_gaps` | `bool` | `True` | Whether Muuri should fill gaps in the grid layout when items are different sizes. |
 | `local_save` | `bool` | `False` | Persist user layout changes to `localStorage` so they survive page refreshes. Requires `name` to be set for unique identification. |
 | `min_col_width` | `int` | `None` | Minimum tile width in pixels. When the container is too narrow for a tile at its authored percentage, the tile is responsively widened, taking the room from the other tiles in its row where they have it. The persisted layout is unaffected. |
@@ -35,7 +36,7 @@ layout = [
 ```
 
 - **`width`** (float): Percentage of the grid container width (1-100).
-- **`height`** (float | None): Height in pixels. If omitted or `None`, the tile auto-sizes to its content.
+- **`height`** (float | None): Height in pixels. If omitted or `None`, the tile is sized to its content and follows it: it is measured again when its content grows or shrinks, for example when text wraps as the tile narrows, and the tiles below move with it. Such a tile exports `"height": None` in `layout` until its height is dragged, which gives it an explicit height. Dragging only its width keeps it content-sized.
 - **`visible`** (bool): Whether the tile is shown. Hidden tiles remain in `objects` but are not rendered in the grid.
 - **`index`** (int): The sort position of the tile.
 
