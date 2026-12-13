@@ -241,9 +241,12 @@
 /* Constrained preview mode */
 .muuri-grid.muuri-constrained {
   margin: 0 auto;
-  /* An outline, unlike an inset shadow, stays on the edge when a gap adds a transparent border. */
-  outline: 2px solid var(--mui-palette-primary-main, var(--panel-primary-color, #1976d2));
-  outline-offset: -2px;
-  border-radius: 4px;
   transition: max-width 0.3s ease;
+}
+
+/* A faint line down each side of a previewed screen narrower than the space around it */
+.muuri-grid.muuri-screen-edges {
+  --muuri-screen-edge-color: var(--mui-palette-divider, var(--panel-border-color, rgba(0, 0, 0, 0.12)));
+  min-height: 100%;
+  box-shadow: -1px 0 0 0 var(--muuri-screen-edge-color), 1px 0 0 0 var(--muuri-screen-edge-color);
 }
