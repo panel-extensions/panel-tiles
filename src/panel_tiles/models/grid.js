@@ -958,6 +958,8 @@ export async function render({model, el, view}) {
     if (shown) { onShown() } else { onResize(true) }
   })
   observer.observe(container)
+  const edgeObserver = new ResizeObserver(() => updateScreenEdges())
+  if (container.parentElement) { edgeObserver.observe(container.parentElement) }
 
   // Tiles sized by their content follow it: text that wraps as the tile
   // narrows, or content added after the tile was created.
@@ -1030,6 +1032,7 @@ export async function render({model, el, view}) {
   model.on("remove", () => {
     window.removeEventListener("resize", onWindowResize, true)
     observer.disconnect()
+    edgeObserver.disconnect()
     contentObserver.disconnect()
     observed.clear()
     dirty.clear()
@@ -1192,9 +1195,18 @@ export async function render({model, el, view}) {
       container.style.removeProperty("max-width")
     }
     container.classList.toggle("muuri-constrained", label !== null)
+    updateScreenEdges()
     refreshLayout(true)
     window.dispatchEvent(new Event("resize"))
     if (toolbarUI) { toolbarUI.setActive(label) }
+  }
+
+  // A previewed band narrower than the space around the grid shows where the
+  // screen ends; one at least as wide fills it, so it has no edges to show.
+  function updateScreenEdges() {
+    const band = getBreakpointBands(model.breakpoints).find(b => b.label === activeBreakpoint)
+    const space = container.parentElement?.clientWidth ?? 0
+    container.classList.toggle("muuri-screen-edges", Boolean(band?.max) && space > band.max)
   }
 
   function selectBand(label) {

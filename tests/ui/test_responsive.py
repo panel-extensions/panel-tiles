@@ -825,6 +825,42 @@ def test_preview_band_follows_chip_clicks(page):
     expect(container).not_to_have_class(re.compile("muuri-constrained"))
 
 
+def test_preview_band_marks_screen_edges_only_when_narrower(page):
+    grid = TileGrid(
+        objects=[Markdown("A"), Markdown("B")],
+        breakpoints=[768, 1200],
+        editable=True,
+        local_save=False,
+        width=1000,
+        height=400,
+    )
+
+    serve_component(page, grid)
+    container = page.locator(".muuri-grid")
+    edges = re.compile("muuri-screen-edges")
+
+    # A phone is narrower than the grid's space: its edges show, with no outline.
+    grid.preview_band = "xs"
+    expect(container).to_have_class(edges)
+    style = container.evaluate("el => { const s = getComputedStyle(el); return [s.outlineStyle, s.boxShadow] }")
+    assert style[0] == "none"
+    assert style[1] != "none"
+
+    # A tablet is wider than the space, and the widest band has no limit: both fill it.
+    grid.preview_band = "sm"
+    expect(container).not_to_have_class(edges)
+    grid.preview_band = "md"
+    expect(container).to_have_class(re.compile("muuri-constrained"))
+    expect(container).not_to_have_class(edges)
+    assert container.evaluate("el => getComputedStyle(el).outlineStyle") == "none"
+
+    # Narrowing the space below a phone's width removes the edges.
+    grid.preview_band = "xs"
+    expect(container).to_have_class(edges)
+    grid.width = 600
+    expect(container).not_to_have_class(edges)
+
+
 def test_show_breakpoint_toolbar_hides_chips(page):
     grid = TileGrid(
         objects=[Markdown("A"), Markdown("B")],
