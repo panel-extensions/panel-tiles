@@ -34,28 +34,31 @@ Tiles fill each row from left to right in list order. A row is as tall as its ta
 
 The `layout` format is the same in both modes, so you can switch an existing app to rows mode without changing its saved layouts. The arrangement may differ, since tiles that used to backfill gaps now stay in their own row.
 
-## Limit the Width of First-Row Tiles
+## Compact Rows of Indicators
 
-On wide screens a short number can take up several hundred pixels of empty space. Set `compact_first_row=True` and give each KPI a `max_width` in pixels in its `layout` entry:
+To keep small tiles from stretching across a wide screen, set `compact_rows=True` and give each tile a `max_width` in pixels in its `layout` entry:
 
 ```python
+indicators = ["Revenue: $1.2M", "Users: 14,302", "Growth: 12%", "Churn: 2.1%", "Orders: 8,211", "Returns: 5%", "Rating: 4.7"]
 grid = TileGrid(
-    objects=["Revenue: $1.2M", "Users: 14,302", "Growth: 12%", "Churn: 2.1%", "Quarterly results"],
+    objects=[*indicators, "Quarterly results"],
     layout=[
-        *[{"width": 25, "height": 90, "max_width": 320} for _ in range(4)],
+        *[{"width": 33.33, "height": 90, "max_width": 500} for _ in indicators],
         {"width": 100, "height": 300},
     ],
-    compact_first_row=True,
+    compact_rows=True,
     layout_mode="rows",
     sizing_mode="stretch_width",
 )
 ```
 
-Each card stops at 320 pixels (plus the gap), and the cards sit together on the left, leaving the rest of the row empty. The next tile still fills the grid. In a mixed first row, tiles with a limit stop growing but each tile keeps its column position.
+At 2560 pixels, five indicators fit across the grid. The first two sit on the left above the first two columns of the full line of five. Quarterly results still spans the grid. With eight indicators and room for four per line, both lines fill the grid.
 
-This works in both layout modes. The grid first lays out the tiles at the current breakpoint, then limits only the tiles along the top edge. If a tile wraps onto a lower row, it fills its columns again. A custom breakpoint layout inherits each tile's limit unless you set `max_width` to a different value or to `None` to remove it.
+The grid groups consecutive rows where every tile has a limit. A single tile without a limit leaves its whole row unchanged and ends the group. In both layout modes, tiles stacked beside a taller tile count as part of its row. Each group keeps its original layout until a tile would exceed its limit.
 
-Dragging a tile or pressing its resize handle shows the full cells until you release the pointer. Snapping and saved widths still use the whole grid. With `local_save=True`, the grid restores the user's arrangement but takes the limits from the app's current layout. Set `compact_first_row=False` (the default) to show those widths all the time. A Panel object's own `max_width` still applies in every row and when resizing.
+The grid uses the fewest equal-width columns that keep tiles within the smallest limit in the group. The gap is separate from the limit. If another column would make tiles narrower than 100 pixels, `min_col_width` or a child's minimum, the grid spreads the spare space between columns instead. A breakpoint layout inherits each tile's limit unless you override it or set `max_width=None` to remove it.
+
+Drag a tile or press its resize handle to see the original cells. Snapping and saved layouts still use those cells. With `local_save=True`, the grid restores the user's arrangement but takes the limits from the app. Set `compact_rows=False` (the default) to restore the original layout. A Panel object's own `max_width` applies independently.
 
 ## Dragging
 

@@ -113,44 +113,81 @@ def test_rows_stack_short_tiles_beside_a_tall_one(page):
 
 
 @pytest.mark.parametrize("layout_mode", ["masonry", "rows"])
-def test_compact_first_row_only(page, layout_mode):
-    """The first row leaves space on the right without pulling up another tile."""
-    layout = [
-        {**spec(50, 100, 1), "max_width": 210},
-        {**spec(50, 100, 0), "max_width": 250},
-        {**spec(50, 100, 2), "max_width": 210},
-        spec(50, 100, 3),
-    ]
-    grid = TileGrid(objects=[Markdown(str(i)) for i in range(4)], width=1000, layout=layout, layout_mode=layout_mode, editable=False)
+@pytest.mark.parametrize(("count", "cap", "lines", "tile_width"), [(7, 500, [2, 5], 492), (8, 630, [4, 4], 620), (3, 500, [3], 492)])
+def test_compact_rows_fill_from_the_bottom(page, layout_mode, count, cap, lines, tile_width):
+    """The chart follows the reflowed lines, and switching off restores every cell."""
+    layout = [{**spec(50, 100, i), "max_width": cap} for i in range(count)] + [spec(100, 200, count)]
+    grid = TileGrid(
+        objects=[Markdown(str(i)) for i in range(count)] + [Markdown("Chart")],
+        width=2560,
+        layout=layout,
+        layout_mode=layout_mode,
+        editable=False,
+    )
     serve_component(page, grid)
     items = page.locator(".muuri-grid-item")
-    expect(items).to_have_count(4)
-    before = boxes_of(page, items)
-    assert before[0]["width"] == before[1]["width"] == 480
+    expect(items).to_have_count(count + 1)
+    root = page.locator(".muuri-grid")
+    row_height = 100 + 2 * MARGIN
+    chart_height = 200 + 2 * MARGIN
+    original_height = (count + 1) // 2 * row_height + chart_height
+    expect(root).to_have_css("height", f"{original_height}px")
+    wait_until(lambda: items.last.bounding_box()["y"] == items.first.bounding_box()["y"] + original_height - chart_height, page)
+    before = items.evaluate_all("els => els.map(el => el.getBoundingClientRect().toJSON())")
+    assert before[0]["width"] == 1260
 
-    grid.compact_first_row = True
-    expect(items.nth(1)).to_have_css("width", "250px")
-    right, left, *lower = boxes_of(page, items)
-    assert left["x"] == before[1]["x"]
-    assert right["x"] == left["x"] + 250 + 2 * MARGIN
-    assert right["width"] == 210
-    assert lower == before[2:]
+    grid.compact_rows = True
+    expect(root).to_have_css("height", f"{len(lines) * row_height + chart_height}px")
+    boxes = items.evaluate_all("els => els.map(el => el.getBoundingClientRect().toJSON())")
+    left, top = before[0]["x"], before[0]["y"]
+    assert [(b["x"], b["y"], b["width"]) for b in boxes[:-1]] == [
+        (left + col * (tile_width + 2 * MARGIN), top + row * row_height, tile_width) for row, size in enumerate(lines) for col in range(size)
+    ]
+    assert boxes[-1]["x"] == left
+    assert boxes[-1]["width"] == 2540
+    assert boxes[-1]["y"] == top + len(lines) * row_height
 
-    grid.compact_first_row = False
-    expect(items.nth(1)).to_have_css("width", "480px")
-    assert boxes_of(page, items) == before
+    grid.compact_rows = False
+    expect(root).to_have_css("height", f"{original_height}px")
+    assert items.evaluate_all("els => els.map(el => el.getBoundingClientRect().toJSON())") == before
     assert grid.layout == layout
 
 
-def test_compact_first_row_follows_breakpoint_and_width(page):
-    """A different top row in a custom band uses the same per-tile hints."""
+def test_compact_rows_restart_below_a_mixed_row(page):
+    layout = [
+        {**spec(50, 100, 1), "max_width": 300},
+        {**spec(50, 100, 0), "max_width": 300},
+        {**spec(50, 100, 2), "max_width": 210},
+        spec(50, 100, 3),
+        {**spec(50, 100, 4), "max_width": 210},
+        {**spec(50, 100, 5), "max_width": 210},
+    ]
+    grid = TileGrid(objects=[Markdown(str(i)) for i in range(6)], width=1000, layout=layout, compact_rows=True, layout_mode="rows")
+    serve_component(page, grid)
+    items = page.locator(".muuri-grid-item")
+    expect(items).to_have_count(6)
+    right, left, *middle, a, b = boxes_of(page, items)
+    assert left["width"] == right["width"] == 230
+    assert right["x"] == left["x"] + 250
+    assert [m["width"] for m in middle] == [480, 480]
+    assert middle[1]["x"] == left["x"] + 500
+    assert a["width"] == b["width"] == 180
+    assert a["x"] == left["x"]
+    assert b["x"] == a["x"] + 200
+    assert a["y"] == left["y"] + 240
+    grid.min_col_width = 280
+    expect(items.first).to_have_css("width", "300px")
+    expect(items.nth(2)).to_have_css("width", "480px")
+
+
+def test_compact_rows_follow_breakpoint_and_width(page):
     layout = [{**spec(50, 100, i), "max_width": 300} for i in range(4)]
     custom = {"xs": [spec(50, 100, i) for i in [2, 3, 0, 1]]}
-    custom["xs"][3]["max_width"] = 270
+    custom["xs"][3]["max_width"] = 230
     grid = TileGrid(
         objects=[Markdown(str(i)) for i in range(4)],
         layout=layout,
-        compact_first_row=True,
+        compact_rows=True,
         layout_mode="rows",
         breakpoints=[900],
         responsive_layouts=custom,
@@ -160,21 +197,20 @@ def test_compact_first_row_follows_breakpoint_and_width(page):
     )
     serve_component(page, grid)
     items = page.locator(".muuri-grid-item")
-    expect(items.nth(0)).to_have_css("width", "300px")
+    expect(items.first).to_have_css("width", "230px")
     grid.width = 800
-    expect(items.nth(2)).to_have_css("width", "300px")
-    expect(items.nth(0)).to_have_css("width", "380px")
-    expect(items.nth(3)).to_have_css("width", "270px")
+    expect(items.first).to_have_css("width", "180px")
+    wait_until(lambda: items.nth(2).bounding_box()["x"] < items.first.bounding_box()["x"], page)
     grid.width = 500
-    expect(items.nth(2)).to_have_css("width", "230px")
+    expect(items.first).to_have_css("width", "230px")
+    expect(page.locator(".muuri-grid")).to_have_css("height", "240px")
     grid.width = 1000
-    expect(items.nth(0)).to_have_css("width", "300px")
-    expect(items.nth(2)).to_have_css("width", "480px")
+    expect(page.locator(".muuri-grid")).to_have_css("height", "120px")
     assert grid.layout == layout
     assert grid.responsive_layouts == custom
 
 
-def test_compact_first_row_restores_positions_with_current_width_limits(page):
+def test_compact_rows_restores_positions_with_current_width_limits(page):
     """Saved spans and order survive changes to the app's base and breakpoint limits."""
     saved = [spec(50, 100, 1), spec(50, 100, 0)]
     custom = {"xs": [{**spec(40, 100, 0), "max_width": 150}, {**spec(60, 100, 1), "max_width": 180}]}
@@ -188,7 +224,7 @@ def test_compact_first_row_restores_positions_with_current_width_limits(page):
         objects=[Markdown("A"), Markdown("B")],
         layout=[{**spec(100, 100, i), "max_width": cap} for i, cap in enumerate([210, 250])],
         responsive_layouts={"xs": [{**spec(50, 100, 0), "max_width": None}, {**spec(50, 100, 1), "max_width": 270}]},
-        compact_first_row=True,
+        compact_rows=True,
         local_save=True,
         breakpoints=[900],
         reference_width=1000,
@@ -196,15 +232,15 @@ def test_compact_first_row_restores_positions_with_current_width_limits(page):
     )
     serve_component(page, grid)
     items = page.locator(".muuri-grid-item")
-    expect(items.first).to_have_css("width", "210px")
-    expect(items.last).to_have_css("width", "250px")
+    expect(items.first).to_have_css("width", "180px")
+    expect(items.last).to_have_css("width", "180px")
     wait_until(lambda: items.last.bounding_box()["x"] < items.first.bounding_box()["x"], page)
     grid.width = 800
     expect(items.first).to_have_css("width", "300px")
-    expect(items.last).to_have_css("width", "270px")
+    expect(items.last).to_have_css("width", "460px")
 
 
-def test_compact_first_row_edit_uses_full_columns(page):
+def test_compact_rows_edit_uses_full_columns(page):
     grid = TileGrid(
         name="compact-edit",
         local_save=True,
@@ -213,27 +249,27 @@ def test_compact_first_row_edit_uses_full_columns(page):
         layout_mode="rows",
         columns=12,
         width=1200,
-        compact_first_row=True,
+        compact_rows=True,
     )
     serve_component(page, grid)
     items = page.locator(".muuri-grid-item")
-    expect(items.first).to_have_css("width", "250px")
+    expect(items.first).to_have_css("width", "220px")
     x, y = press_resize_handle(page, items.first)
     expect(items.first).to_have_css("width", "580px")
     page.mouse.move(x + 75, y, steps=10)
     page.mouse.up()
     wait_until(lambda: grid.layout[0]["width"] != 50, page)
     assert grid.layout[0]["width"] == pytest.approx(100 * 7 / 12, abs=0.02)
-    expect(items.first).to_have_css("width", "250px")
+    expect(items.first).to_have_css("width", "220px")
     x, y = press_drag_handle(page, items.first)
-    expect(items.first).to_have_css("width", "250px")
+    expect(items.first).to_have_css("width", "220px")
     page.mouse.move(x + 250, y, steps=10)
     expect(page.locator(".muuri-drag-placeholder")).to_be_visible()
     assert items.first.bounding_box()["width"] == pytest.approx(680, abs=1)
     wait_until(lambda: items.last.bounding_box()["x"] < x, page)
     page.mouse.up()
     wait_until(lambda: grid.layout[0]["index"] == 1, page)
-    expect(items.first).to_have_css("width", "250px")
+    expect(items.first).to_have_css("width", "220px")
     assert [s["max_width"] for s in grid.layout] == [250, 250]
     saved = page.evaluate("JSON.parse(localStorage.getItem(location.origin + location.pathname + '::compact-edit'))")
     assert saved == [{k: v for k, v in entry.items() if k != "max_width"} for entry in grid.layout]

@@ -3,7 +3,7 @@ import Muuri from "https://esm.sh/muuri@0.9.5"
 import interact from "https://esm.sh/interactjs@1.10.27"
 
 import {
-  DEFAULT_REFERENCE_WIDTH, bandWidth, compactFirstRow, dragProbe, dropTarget, fitRows, moveIndex, packRows, planRowResize, planRowSplit,
+  DEFAULT_REFERENCE_WIDTH, bandWidth, compactRows, dragProbe, dropTarget, fitRows, moveIndex, packRows, planRowResize, planRowSplit,
   resolveLayout, resolveRowResize, resolveRowSplit, snapEdge, widthPercent,
 } from "./responsive.js"
 
@@ -148,7 +148,7 @@ function resizeToSpec(grid, el, spec, minColWidth) {
   el.toggleAttribute(CONTENT_HEIGHT, spec?.height == null)
 }
 
-// Measure full cells, not the narrower cards displayed in the first row.
+// Muuri needs the original cell sizes for packing and editing.
 function refreshItems(grid) {
   const classes = grid.getElement().classList
   const compact = classes.contains("muuri-compact")
@@ -268,13 +268,21 @@ function outerSize(item) {
   return {width: item.getWidth() + m.left + m.right, height: item.getHeight() + m.top + m.bottom}
 }
 
+function layoutHeight(grid, height) {
+  const borders = grid._boxSizing === "border-box" ? grid._borderTop + grid._borderBottom : 0
+  return `${height + borders}px`
+}
+
+function minimumWidth(el, gap, minColWidth) {
+  return Math.max(MIN_TILE_WIDTH + gap, parseFloat(el.dataset.minWidth) || 0, minColWidth || 0)
+}
+
 /** Muuri `layout` option placing items with `packRows`; `onRows` receives the rows with their items. */
 function rowLayout(onRows) {
   return (grid, id, items, width, height, callback) => {
     const {rects, rows, height: total} = packRows(items.map(outerSize), width)
     onRows({rows, rects, items})
-    const borders = grid._boxSizing === "border-box" ? grid._borderTop + grid._borderBottom : 0
-    callback({id, items, slots: rects.flatMap(r => [r.x, r.y]), styles: {height: `${total + borders}px`}})
+    callback({id, items, slots: rects.flatMap(r => [r.x, r.y]), styles: {height: layoutHeight(grid, total)}})
   }
 }
 
@@ -341,7 +349,7 @@ function make_editable(model, container, grid, state, onCommit, onSelect) {
       const mins = items.map(item => {
         const el = item.getElement()
         const m = item.getMargin()
-        return Math.max(MIN_TILE_WIDTH + m.left + m.right, parseFloat(el.getAttribute("data-min-width")) || 0, minColWidth() || 0)
+        return minimumWidth(el, m.left + m.right, minColWidth())
       })
       const maxes = items.map(item => parseFloat(item.getElement().getAttribute("data-max-width")) || Infinity)
       plan = planRowSplit(plan, boxes, mins, maxes)
@@ -434,7 +442,7 @@ function make_editable(model, container, grid, state, onCommit, onSelect) {
     const handle = e.composedPath().find(n => n.classList?.contains("muuri-handle"))
     const el = handle?.closest(".muuri-grid-item")
     if (!el || el.parentElement !== container || !handle.classList.contains("resize")) { return }
-    if (model.compact_first_row) { container.classList.add("muuri-editing") }
+    if (model.compact_rows) { container.classList.add("muuri-editing") }
     const item = grid.getItem(el)
     const margin = item.getMargin()
     press = {
@@ -639,7 +647,7 @@ function make_editable(model, container, grid, state, onCommit, onSelect) {
   grid
     .on("dragInit", () => container.classList.remove("muuri-no-select"))
     .on("dragStart", item => {
-      if (model.compact_first_row) { container.classList.add("muuri-editing") }
+      if (model.compact_rows) { container.classList.add("muuri-editing") }
       onSelect(item.getElement())
     })
     .on("dragEnd", () => {
@@ -804,7 +812,7 @@ export async function render({model, el, view}) {
     dragEnabled: !!model.editable,
     dragHandle: ".muuri-handle.drag",
     // Muuri starts on pointerdown by default, which would expand the row on a click.
-    dragStartPredicate: (item, event) => Muuri.ItemDrag.defaultStartPredicate(item, event, {distance: model.compact_first_row ? 3 : 0}),
+    dragStartPredicate: (item, event) => Muuri.ItemDrag.defaultStartPredicate(item, event, {distance: model.compact_rows ? 3 : 0}),
     layout: (...args) => {
       if (rowsMode()) { return layoutRows(...args) }
       packed = null
@@ -884,29 +892,36 @@ export async function render({model, el, view}) {
   let displayed = {band: null, source: "base", sig: null}
 
   grid.on("layoutStart", items => {
-    container.classList.toggle("muuri-compact", model.compact_first_row)
-    if (!model.compact_first_row) { return }
+    container.classList.remove("muuri-compact")
+    if (!model.compact_rows || !items.length) { return }
+    const width = gridWidth(grid)
+    if (!width) { return }
     const custom = displayed.source === "custom" ? model.responsive_layouts[displayed.band] : null
     const cells = items.map(item => {
+      const el = item.getElement()
+      const i = ids.indexOf(el.dataset.id)
       const {left: x, top: y} = item.getPosition()
       const {width: w, height: h} = outerSize(item)
-      if (y !== 0) { return {x, y, w, h} }
-      const i = ids.indexOf(item.getElement().dataset.id)
-      const cap = "max_width" in (custom?.[i] ?? {}) ? custom[i].max_width : model.layout[i]?.max_width
       const gap = w - item.getWidth()
-      const maxWidth = Number.isFinite(cap) && cap > 0 ? cap + gap : null
-      return {x, y, w, h, maxWidth, gap}
+      const cap = "max_width" in (custom?.[i] ?? {}) ? custom[i].max_width : model.layout[i]?.max_width
+      const maxWidth = Number.isFinite(cap) && cap > 0 ? Math.min(cap + gap, parseFloat(el.dataset.maxWidth) || Infinity) : null
+      const minWidth = minimumWidth(el, gap, minColWidth())
+      return {x, y, w, h, maxWidth, minWidth, gap}
     })
-    compactFirstRow(cells).forEach(({x, w, gap}, i) => {
+    const {rects, height} = compactRows(cells, width)
+    if (rects.every((r, i) => r === cells[i])) { return }
+    container.style.setProperty("--tile-compact-height", layoutHeight(grid, height))
+    rects.forEach(({x, y, w, gap}, i) => {
       const el = items[i].getElement()
-      const changed = w < cells[i].w || x !== cells[i].x
-      el.classList.toggle("muuri-compacted", changed)
-      if (!changed) { return }
+      const cell = cells[i]
+      el.classList.toggle("muuri-compacted", rects[i] !== cell)
+      if (rects[i] === cell) { return }
       el.style.setProperty("--tile-compact-width", `${w - gap}px`)
-      el.style.setProperty("--tile-compact-offset", `${x - cells[i].x}px`)
+      el.style.setProperty("--tile-compact-offset", `${x - cell.x}px ${y - cell.y}px`)
     })
+    container.classList.add("muuri-compact")
   })
-  model.on("compact_first_row", () => grid.layout(true))
+  model.on("compact_rows", () => grid.layout(true))
 
   function referenceWidth() {
     if (model.reference_width) { return model.reference_width }
@@ -1096,7 +1111,7 @@ export async function render({model, el, view}) {
   })
   // Anchored at the press, since a fast drag may reach its target by the first sort check.
   grid.on("dragStart", (_, event) => { heading = event ? startHeading(event) : null })
-  model.on("min_col_width", () => { reclampAll(); refreshLayout() })
+  model.on("min_col_width", () => { reclampAll(); refreshLayout(model.compact_rows) })
   model.on("layout_mode", () => {
     grid._settings.dragSortHeuristics.minBounceBackAngle = rowsMode() ? 0 : 1
     if (!refreshLayout()) { grid.layout() }

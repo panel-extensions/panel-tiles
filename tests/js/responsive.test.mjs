@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import {test} from "node:test"
 
 import {
-  FIT_SLACK_PCT, SWAP_THRESHOLD, allocateColumns, balancedPartition, bandWidth, compactFirstRow, dragProbe, dropTarget, fitRows, generateLayout,
+  FIT_SLACK_PCT, SWAP_THRESHOLD, allocateColumns, balancedPartition, bandWidth, compactRows, dragProbe, dropTarget, fitRows, generateLayout,
   moveIndex, packLayout, packRows, planRowResize, planRowSplit, resolveLayout, resolveRowResize, resolveRowSplit, snapEdge,
   widthPercent,
 } from "../../src/panel_tiles/models/responsive.js"
@@ -25,33 +25,55 @@ function generate(layout, width, options = {}) {
   return generateLayout(layout, {width, referenceWidth: REF, ...options})
 }
 
-test("compactFirstRow packs capped tiles in visual order without moving lower rows", () => {
+for (const [count, maxWidth, lines] of [[7, 520, [2, 5]], [8, 650, [4, 4]], [3, 520, [3]]]) {
+  test(`compactRows puts the remainder first: ${count} tiles in lines of ${lines}`, () => {
+    const cells = Array.from({length: count}, (_, i) => ({
+      x: (i % 2) * 1280, y: Math.floor(i / 2) * 100, w: 1280, h: 100, maxWidth,
+    }))
+    const chart = {x: 0, y: Math.ceil(count / 2) * 100, w: 2560, h: 300}
+    const {rects, height} = compactRows([...cells, chart], 2560)
+    const w = 2560 / Math.ceil(2560 / maxWidth)
+    const expected = lines.flatMap((n, row) => Array.from({length: n}, (_, col) => [col * w, row * 100, w]))
+    assert.deepEqual(rects.slice(0, -1).map(r => [r.x, r.y, r.w]), expected)
+    assert.deepEqual(rects.at(-1), {...chart, y: lines.length * 100})
+    assert.equal(height, lines.length * 100 + 300)
+    assert.equal(cells[0].w, 1280)
+  })
+}
+
+test("compactRows starts a new group after a mixed row and respects visual order and line heights", () => {
   const cells = [
-    {x: 400, y: 0, w: 400, h: 100, maxWidth: 250},
-    {x: 0, y: 100, w: 800, h: 200, maxWidth: 300},
-    {x: 0, y: 0, w: 400, h: 100, maxWidth: 200},
+    {x: 500, y: 0, w: 500, h: 80, maxWidth: 350},
+    {x: 0, y: 0, w: 500, h: 100, maxWidth: 260},
+    {x: 0, y: 100, w: 1000, h: 90, maxWidth: 260},
+    {x: 0, y: 190, w: 500, h: 200, maxWidth: 250},
+    {x: 500, y: 190, w: 500, h: 200},
+    {x: 0, y: 390, w: 1000, h: 70, maxWidth: 210},
   ]
-  assert.deepEqual(compactFirstRow(cells).map(r => [r.x, r.w]), [[200, 250], [0, 800], [0, 200]])
-  assert.equal(cells[0].x, 400)
-  assert.equal(cells[2].w, 400)
+  const {rects, height} = compactRows(cells, 1000)
+  assert.deepEqual(rects.map(r => [r.x, r.y, r.w]), [
+    [250, 0, 250], [0, 0, 250], [500, 0, 250], [0, 100, 500], [500, 100, 500], [0, 300, 200],
+  ])
+  assert.equal(height, 370)
 })
 
-test("compactFirstRow keeps column boundaries in mixed rows and never expands tiles", () => {
+test("compactRows leaves narrow cells and stacks alongside uncapped tiles alone", () => {
   const cells = [
-    {x: 0, y: 0, w: 300, h: 100, maxWidth: 150},
-    {x: 300, y: 0, w: 300, h: 100, maxWidth: 400},
-    {x: 600, y: 0, w: 300, h: 100},
+    {x: 0, y: 0, w: 200, h: 100, maxWidth: 250},
+    {x: 200, y: 0, w: 200, h: 100, maxWidth: 250},
+    {x: 0, y: 100, w: 200, h: 200},
+    {x: 200, y: 100, w: 200, h: 100, maxWidth: 150},
+    {x: 200, y: 200, w: 200, h: 100, maxWidth: 150},
   ]
-  assert.deepEqual(compactFirstRow(cells).map(r => [r.x, r.w]), [[0, 150], [300, 300], [600, 300]])
+  assert.deepEqual(compactRows(cells, 400), {rects: cells, height: 300})
 })
 
-test("compactFirstRow cannot shift a tall tile over a lower tile", () => {
-  const cells = [
-    {x: 0, y: 0, w: 400, h: 100, maxWidth: 200},
-    {x: 400, y: 0, w: 400, h: 200, maxWidth: 250},
-    {x: 0, y: 100, w: 400, h: 100, maxWidth: 200},
-  ]
-  assert.deepEqual(compactFirstRow(cells).map(r => [r.x, r.w]), [[0, 200], [400, 250], [0, 400]])
+test("compactRows keeps columns within a narrow range of allowed widths", () => {
+  const cells = Array.from({length: 5}, (_, i) => ({x: 0, y: i * 100, w: 1000, h: 100, minWidth: 280, maxWidth: 300}))
+  const {rects} = compactRows(cells, 1000)
+  assert.deepEqual(rects.map(r => [r.x, r.y, r.w]), [
+    [0, 0, 300], [350, 0, 300], [0, 100, 300], [350, 100, 300], [700, 100, 300],
+  ])
 })
 
 test("packLayout places tiles first-fit into gaps", () => {
