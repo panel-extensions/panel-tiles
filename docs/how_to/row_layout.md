@@ -51,11 +51,11 @@ grid = TileGrid(
 )
 ```
 
-The four cards grow to 320 pixels each, excluding the gap. They sit together on the left and leave the rest of the row empty. The next tile still fills the grid. In a mixed first row, tiles with a limit stop growing but each tile keeps its column position.
+Each card stops at 320 pixels (plus the gap), and the cards sit together on the left, leaving the rest of the row empty. The next tile still fills the grid. In a mixed first row, tiles with a limit stop growing but each tile keeps its column position.
 
-This works in both layout modes. The grid first lays out the tiles at the current breakpoint, then limits only the tiles along the top edge. A custom breakpoint layout can override a tile's limit. If the tile wraps onto a lower row, it fills its columns again.
+This works in both layout modes. The grid first lays out the tiles at the current breakpoint, then limits only the tiles along the top edge. If a tile wraps onto a lower row, it fills its columns again. A custom breakpoint layout inherits each tile's limit unless you set `max_width` to a different value or to `None` to remove it.
 
-Pressing a drag or resize handle shows the full cells until you release it. Snapping and saved widths still use the whole grid. Set `compact_first_row=False` (the default) to show those widths all the time. A Panel object's own `max_width` still applies in every row and when resizing.
+Dragging a tile or pressing its resize handle shows the full cells until you release the pointer. Snapping and saved widths still use the whole grid. With `local_save=True`, the grid restores the user's arrangement but takes the limits from the app's current layout. Set `compact_first_row=False` (the default) to show those widths all the time. A Panel object's own `max_width` still applies in every row and when resizing.
 
 ## Dragging
 

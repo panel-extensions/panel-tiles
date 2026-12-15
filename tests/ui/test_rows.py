@@ -1,3 +1,4 @@
+import json
 import re
 
 import pytest
@@ -173,8 +174,40 @@ def test_compact_first_row_follows_breakpoint_and_width(page):
     assert grid.responsive_layouts == custom
 
 
+def test_compact_first_row_restores_positions_with_current_width_limits(page):
+    """Saved spans and order survive changes to the app's base and breakpoint limits."""
+    saved = [spec(50, 100, 1), spec(50, 100, 0)]
+    custom = {"xs": [{**spec(40, 100, 0), "max_width": 150}, {**spec(60, 100, 1), "max_width": 180}]}
+    page.add_init_script(f"""
+        const key = location.origin + location.pathname + '::compact';
+        localStorage.setItem(key, JSON.stringify({json.dumps(saved)}));
+        localStorage.setItem(key + '::responsive', JSON.stringify({json.dumps(custom)}));
+    """)
+    grid = TileGrid(
+        name="compact",
+        objects=[Markdown("A"), Markdown("B")],
+        layout=[{**spec(100, 100, i), "max_width": cap} for i, cap in enumerate([210, 250])],
+        responsive_layouts={"xs": [{**spec(50, 100, 0), "max_width": None}, {**spec(50, 100, 1), "max_width": 270}]},
+        compact_first_row=True,
+        local_save=True,
+        breakpoints=[900],
+        reference_width=1000,
+        width=1000,
+    )
+    serve_component(page, grid)
+    items = page.locator(".muuri-grid-item")
+    expect(items.first).to_have_css("width", "210px")
+    expect(items.last).to_have_css("width", "250px")
+    wait_until(lambda: items.last.bounding_box()["x"] < items.first.bounding_box()["x"], page)
+    grid.width = 800
+    expect(items.first).to_have_css("width", "300px")
+    expect(items.last).to_have_css("width", "270px")
+
+
 def test_compact_first_row_edit_uses_full_columns(page):
     grid = TileGrid(
+        name="compact-edit",
+        local_save=True,
         objects=[Markdown("A"), Markdown("B")],
         layout=[{**spec(50, 100, i), "max_width": 250} for i in range(2)],
         layout_mode="rows",
@@ -193,6 +226,7 @@ def test_compact_first_row_edit_uses_full_columns(page):
     assert grid.layout[0]["width"] == pytest.approx(100 * 7 / 12, abs=0.02)
     expect(items.first).to_have_css("width", "250px")
     x, y = press_drag_handle(page, items.first)
+    expect(items.first).to_have_css("width", "250px")
     page.mouse.move(x + 250, y, steps=10)
     expect(page.locator(".muuri-drag-placeholder")).to_be_visible()
     assert items.first.bounding_box()["width"] == pytest.approx(680, abs=1)
@@ -201,6 +235,8 @@ def test_compact_first_row_edit_uses_full_columns(page):
     wait_until(lambda: grid.layout[0]["index"] == 1, page)
     expect(items.first).to_have_css("width", "250px")
     assert [s["max_width"] for s in grid.layout] == [250, 250]
+    saved = page.evaluate("JSON.parse(localStorage.getItem(location.origin + location.pathname + '::compact-edit'))")
+    assert saved == [{k: v for k, v in entry.items() if k != "max_width"} for entry in grid.layout]
 
 
 def test_rows_layout_mode_can_change_at_runtime(page):

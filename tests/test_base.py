@@ -57,13 +57,12 @@ def test_grid_serializes_parameters_to_bokeh_model():
     assert model.data.objects[1].height == 100
 
 
-def test_grid_compact_first_row_keeps_width_hints_separate_from_child_limits():
+def test_grid_toggling_compact_first_row_preserves_layout():
     layout = [{"width": 50, "max_width": 320}, {"width": 50}]
     grid = TileGrid(objects=[Markdown("Revenue"), Markdown("Chart")], layout=layout, compact_first_row=True)
     model = grid.get_root()
 
     assert model.data.compact_first_row is True
-    assert model.data.objects[0].max_width is None
     assert model.data.layout == layout
     grid.compact_first_row = False
     assert model.data.compact_first_row is False

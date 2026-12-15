@@ -34,7 +34,9 @@ function getBandForWidth(breakpoints, width) {
 
 function saveToLS(name, value) {
   if (!window.localStorage) { return }
-  window.localStorage.setItem(getLSKey(name), JSON.stringify(value))
+  // Width limits belong to the app, not the user's saved arrangement.
+  const saved = JSON.stringify(value, (key, v) => key === "max_width" ? undefined : v)
+  window.localStorage.setItem(getLSKey(name), saved)
 }
 
 function getFromLS(name) {
@@ -42,6 +44,14 @@ function getFromLS(name) {
   try {
     return JSON.parse(window.localStorage.getItem(getLSKey(name)))
   } catch { return null }
+}
+
+function applyWidthHints(layout, source) {
+  layout.forEach((spec, i) => {
+    if (!spec) { return }
+    const cap = source?.[i]?.max_width
+    if (cap === undefined) { delete spec.max_width } else { spec.max_width = cap }
+  })
 }
 
 function exportLayout(grid, modelIds) {
@@ -423,9 +433,8 @@ function make_editable(model, container, grid, state, onCommit, onSelect) {
   function onPointerDown(e) {
     const handle = e.composedPath().find(n => n.classList?.contains("muuri-handle"))
     const el = handle?.closest(".muuri-grid-item")
-    if (!el || el.parentElement !== container || handle.classList.contains("close")) { return }
+    if (!el || el.parentElement !== container || !handle.classList.contains("resize")) { return }
     if (model.compact_first_row) { container.classList.add("muuri-editing") }
-    if (!handle.classList.contains("resize")) { return }
     const item = grid.getItem(el)
     const margin = item.getMargin()
     press = {
@@ -629,7 +638,10 @@ function make_editable(model, container, grid, state, onCommit, onSelect) {
   // Committing on "move" would send a layout for every slot a tile passes through mid-drag.
   grid
     .on("dragInit", () => container.classList.remove("muuri-no-select"))
-    .on("dragStart", item => onSelect(item.getElement()))
+    .on("dragStart", item => {
+      if (model.compact_first_row) { container.classList.add("muuri-editing") }
+      onSelect(item.getElement())
+    })
     .on("dragEnd", () => {
       container.classList.remove("muuri-no-select")
       sync_layout()
@@ -791,6 +803,8 @@ export async function render({model, el, view}) {
   const grid = new Muuri(container, {
     dragEnabled: !!model.editable,
     dragHandle: ".muuri-handle.drag",
+    // Muuri starts on pointerdown by default, which would expand the row on a click.
+    dragStartPredicate: (item, event) => Muuri.ItemDrag.defaultStartPredicate(item, event, {distance: model.compact_first_row ? 3 : 0}),
     layout: (...args) => {
       if (rowsMode()) { return layoutRows(...args) }
       packed = null
@@ -878,7 +892,7 @@ export async function render({model, el, view}) {
       const {width: w, height: h} = outerSize(item)
       if (y !== 0) { return {x, y, w, h} }
       const i = ids.indexOf(item.getElement().dataset.id)
-      const cap = custom?.[i]?.max_width ?? model.layout[i]?.max_width
+      const cap = "max_width" in (custom?.[i] ?? {}) ? custom[i].max_width : model.layout[i]?.max_width
       const gap = w - item.getWidth()
       const maxWidth = Number.isFinite(cap) && cap > 0 ? cap + gap : null
       return {x, y, w, h, maxWidth, gap}
@@ -1119,11 +1133,7 @@ export async function render({model, el, view}) {
       // Until a reference width exists the first AUTO edit defines the base.
       (!model.reference_width && activeBreakpoint === null)
     )
-    const source = editsBase ? model.layout : model.responsive_layouts?.[band]
-    layout.forEach((spec, i) => {
-      const cap = source?.[i]?.max_width
-      if (cap != null) { spec.max_width = cap }
-    })
+    applyWidthHints(layout, editsBase ? model.layout : model.responsive_layouts?.[band])
     if (editsBase) {
       flags.layout_from_client = true
       model.layout = layout
@@ -1523,6 +1533,7 @@ export async function render({model, el, view}) {
     if (model.local_save) {
       const saved = getFromLS(model.name)
       if (saved && Array.isArray(saved) && saved.length) {
+        applyWidthHints(saved, model.layout)
         flags.layout_from_client = true
         model.layout = saved
         flags.layout_from_client = false
@@ -1537,6 +1548,9 @@ export async function render({model, el, view}) {
       if (model.breakpoints?.length) {
         const savedResponsive = getFromLS(`${model.name}::responsive`)
         if (savedResponsive && typeof savedResponsive === "object") {
+          for (const [band, layout] of Object.entries(savedResponsive)) {
+            if (Array.isArray(layout)) { applyWidthHints(layout, model.responsive_layouts[band]) }
+          }
           flags.responsive_from_client = true
           model.responsive_layouts = savedResponsive
           flags.responsive_from_client = false
