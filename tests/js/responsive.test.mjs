@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import {test} from "node:test"
 
 import {
-  FIT_SLACK_PCT, SWAP_THRESHOLD, allocateColumns, balancedPartition, bandWidth, dragProbe, dropTarget, fitRows, generateLayout,
+  FIT_SLACK_PCT, SWAP_THRESHOLD, allocateColumns, balancedPartition, bandWidth, compactFirstRow, dragProbe, dropTarget, fitRows, generateLayout,
   moveIndex, packLayout, packRows, planRowResize, planRowSplit, resolveLayout, resolveRowResize, resolveRowSplit, snapEdge,
   widthPercent,
 } from "../../src/panel_tiles/models/responsive.js"
@@ -24,6 +24,35 @@ function order(layout) {
 function generate(layout, width, options = {}) {
   return generateLayout(layout, {width, referenceWidth: REF, ...options})
 }
+
+test("compactFirstRow packs capped tiles in visual order without moving lower rows", () => {
+  const cells = [
+    {x: 400, y: 0, w: 400, h: 100, maxWidth: 250},
+    {x: 0, y: 100, w: 800, h: 200, maxWidth: 300},
+    {x: 0, y: 0, w: 400, h: 100, maxWidth: 200},
+  ]
+  assert.deepEqual(compactFirstRow(cells).map(r => [r.x, r.w]), [[200, 250], [0, 800], [0, 200]])
+  assert.equal(cells[0].x, 400)
+  assert.equal(cells[2].w, 400)
+})
+
+test("compactFirstRow keeps column boundaries in mixed rows and never expands tiles", () => {
+  const cells = [
+    {x: 0, y: 0, w: 300, h: 100, maxWidth: 150},
+    {x: 300, y: 0, w: 300, h: 100, maxWidth: 400},
+    {x: 600, y: 0, w: 300, h: 100},
+  ]
+  assert.deepEqual(compactFirstRow(cells).map(r => [r.x, r.w]), [[0, 150], [300, 300], [600, 300]])
+})
+
+test("compactFirstRow cannot shift a tall tile over a lower tile", () => {
+  const cells = [
+    {x: 0, y: 0, w: 400, h: 100, maxWidth: 200},
+    {x: 400, y: 0, w: 400, h: 200, maxWidth: 250},
+    {x: 0, y: 100, w: 400, h: 100, maxWidth: 200},
+  ]
+  assert.deepEqual(compactFirstRow(cells).map(r => [r.x, r.w]), [[0, 200], [400, 250], [0, 400]])
+})
 
 test("packLayout places tiles first-fit into gaps", () => {
   const rects = packLayout([

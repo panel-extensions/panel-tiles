@@ -34,6 +34,29 @@ Tiles fill each row from left to right in list order. A row is as tall as its ta
 
 The `layout` format is the same in both modes, so you can switch an existing app to rows mode without changing its saved layouts. The arrangement may differ, since tiles that used to backfill gaps now stay in their own row.
 
+## Limit the Width of First-Row Tiles
+
+On wide screens a short number can take up several hundred pixels of empty space. Set `compact_first_row=True` and give each KPI a `max_width` in pixels in its `layout` entry:
+
+```python
+grid = TileGrid(
+    objects=["Revenue: $1.2M", "Users: 14,302", "Growth: 12%", "Churn: 2.1%", "Quarterly results"],
+    layout=[
+        *[{"width": 25, "height": 90, "max_width": 320} for _ in range(4)],
+        {"width": 100, "height": 300},
+    ],
+    compact_first_row=True,
+    layout_mode="rows",
+    sizing_mode="stretch_width",
+)
+```
+
+The four cards grow to 320 pixels each, excluding the gap. They sit together on the left and leave the rest of the row empty. The next tile still fills the grid. In a mixed first row, tiles with a limit stop growing but each tile keeps its column position.
+
+This works in both layout modes. The grid first lays out the tiles at the current breakpoint, then limits only the tiles along the top edge. A custom breakpoint layout can override a tile's limit. If the tile wraps onto a lower row, it fills its columns again.
+
+Pressing a drag or resize handle shows the full cells until you release it. Snapping and saved widths still use the whole grid. Set `compact_first_row=False` (the default) to show those widths all the time. A Panel object's own `max_width` still applies in every row and when resizing.
+
 ## Dragging
 
 In rows mode a dragged tile is placed by the edge leading the drag rather than by how much it overlaps other tiles, so large tiles move as easily as small ones:

@@ -84,6 +84,11 @@
   overflow: auto;
 }
 
+.muuri-grid.muuri-compact:not(.muuri-editing) > .muuri-compacted {
+  max-width: var(--tile-compact-width);
+  translate: var(--tile-compact-offset);
+}
+
 .muuri-grid-item.muuri-item-hidden {
   z-index: 0;
 }

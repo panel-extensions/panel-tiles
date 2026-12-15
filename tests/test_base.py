@@ -11,6 +11,7 @@ from panel_tiles.base import DIST_PATH
 def test_grid_defaults():
     grid = TileGrid(objects=[Markdown("A")])
 
+    assert grid.compact_first_row is False
     assert grid.editable is True
     assert grid.fill_gaps is True
     assert grid.local_save is False
@@ -54,6 +55,19 @@ def test_grid_serializes_parameters_to_bokeh_model():
     assert len(model.data.objects) == 2
     assert model.data.objects[1].width == 300
     assert model.data.objects[1].height == 100
+
+
+def test_grid_compact_first_row_keeps_width_hints_separate_from_child_limits():
+    layout = [{"width": 50, "max_width": 320}, {"width": 50}]
+    grid = TileGrid(objects=[Markdown("Revenue"), Markdown("Chart")], layout=layout, compact_first_row=True)
+    model = grid.get_root()
+
+    assert model.data.compact_first_row is True
+    assert model.data.objects[0].max_width is None
+    assert model.data.layout == layout
+    grid.compact_first_row = False
+    assert model.data.compact_first_row is False
+    assert model.data.layout == layout
 
 
 def test_grid_serializes_responsive_parameters():

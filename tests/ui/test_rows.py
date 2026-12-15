@@ -111,6 +111,98 @@ def test_rows_stack_short_tiles_beside_a_tall_one(page):
     assert table["y"] == pytest.approx(chart["y"] + 400 + 2 * MARGIN, abs=1)
 
 
+@pytest.mark.parametrize("layout_mode", ["masonry", "rows"])
+def test_compact_first_row_only(page, layout_mode):
+    """The first row leaves space on the right without pulling up another tile."""
+    layout = [
+        {**spec(50, 100, 1), "max_width": 210},
+        {**spec(50, 100, 0), "max_width": 250},
+        {**spec(50, 100, 2), "max_width": 210},
+        spec(50, 100, 3),
+    ]
+    grid = TileGrid(objects=[Markdown(str(i)) for i in range(4)], width=1000, layout=layout, layout_mode=layout_mode, editable=False)
+    serve_component(page, grid)
+    items = page.locator(".muuri-grid-item")
+    expect(items).to_have_count(4)
+    before = boxes_of(page, items)
+    assert before[0]["width"] == before[1]["width"] == 480
+
+    grid.compact_first_row = True
+    expect(items.nth(1)).to_have_css("width", "250px")
+    right, left, *lower = boxes_of(page, items)
+    assert left["x"] == before[1]["x"]
+    assert right["x"] == left["x"] + 250 + 2 * MARGIN
+    assert right["width"] == 210
+    assert lower == before[2:]
+
+    grid.compact_first_row = False
+    expect(items.nth(1)).to_have_css("width", "480px")
+    assert boxes_of(page, items) == before
+    assert grid.layout == layout
+
+
+def test_compact_first_row_follows_breakpoint_and_width(page):
+    """A different top row in a custom band uses the same per-tile hints."""
+    layout = [{**spec(50, 100, i), "max_width": 300} for i in range(4)]
+    custom = {"xs": [spec(50, 100, i) for i in [2, 3, 0, 1]]}
+    custom["xs"][3]["max_width"] = 270
+    grid = TileGrid(
+        objects=[Markdown(str(i)) for i in range(4)],
+        layout=layout,
+        compact_first_row=True,
+        layout_mode="rows",
+        breakpoints=[900],
+        responsive_layouts=custom,
+        reference_width=1000,
+        width=1000,
+        editable=False,
+    )
+    serve_component(page, grid)
+    items = page.locator(".muuri-grid-item")
+    expect(items.nth(0)).to_have_css("width", "300px")
+    grid.width = 800
+    expect(items.nth(2)).to_have_css("width", "300px")
+    expect(items.nth(0)).to_have_css("width", "380px")
+    expect(items.nth(3)).to_have_css("width", "270px")
+    grid.width = 500
+    expect(items.nth(2)).to_have_css("width", "230px")
+    grid.width = 1000
+    expect(items.nth(0)).to_have_css("width", "300px")
+    expect(items.nth(2)).to_have_css("width", "480px")
+    assert grid.layout == layout
+    assert grid.responsive_layouts == custom
+
+
+def test_compact_first_row_edit_uses_full_columns(page):
+    grid = TileGrid(
+        objects=[Markdown("A"), Markdown("B")],
+        layout=[{**spec(50, 100, i), "max_width": 250} for i in range(2)],
+        layout_mode="rows",
+        columns=12,
+        width=1200,
+        compact_first_row=True,
+    )
+    serve_component(page, grid)
+    items = page.locator(".muuri-grid-item")
+    expect(items.first).to_have_css("width", "250px")
+    x, y = press_resize_handle(page, items.first)
+    expect(items.first).to_have_css("width", "580px")
+    page.mouse.move(x + 75, y, steps=10)
+    page.mouse.up()
+    wait_until(lambda: grid.layout[0]["width"] != 50, page)
+    assert grid.layout[0]["width"] == pytest.approx(100 * 7 / 12, abs=0.02)
+    expect(items.first).to_have_css("width", "250px")
+    x, y = press_drag_handle(page, items.first)
+    page.mouse.move(x + 250, y, steps=10)
+    expect(page.locator(".muuri-drag-placeholder")).to_be_visible()
+    assert items.first.bounding_box()["width"] == pytest.approx(680, abs=1)
+    wait_until(lambda: items.last.bounding_box()["x"] < x, page)
+    page.mouse.up()
+    wait_until(lambda: grid.layout[0]["index"] == 1, page)
+    expect(items.first).to_have_css("width", "250px")
+    assert [s["max_width"] for s in grid.layout] == [250, 250]
+
+
 def test_rows_layout_mode_can_change_at_runtime(page):
     sizes = [(50, 100), (50, 300), (100, 100), (50, 100)]
     grid, items = serve_grid(page, sizes)

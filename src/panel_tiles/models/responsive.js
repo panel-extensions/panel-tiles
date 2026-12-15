@@ -102,6 +102,30 @@ export function packRows(entries, width) {
   return {rects, rows: bands, height: bands.length ? bands[bands.length - 1].bottom : 0}
 }
 
+/** Cap top-edge cells after packing. All dimensions include the tile margins. */
+export function compactFirstRow(cells) {
+  const result = cells.slice()
+  const top = [...cells.keys()].filter(i => cells[i].y === 0).sort((a, b) => cells[a].x - cells[b].x)
+  const pack = top.every(i => cells[i].maxWidth > 0)
+  let end = 0
+  for (const i of top) {
+    const cell = cells[i]
+    if (!(cell.maxWidth > 0)) { continue }
+    let x = cell.x
+    if (pack && end < x) {
+      x = end
+      // A tall tile must not slide over a tile stacked under its neighbour.
+      for (const other of cells) {
+        if (other.y > 0 && other.y < cell.h && other.x < cell.x) { x = Math.max(x, other.x + other.w) }
+      }
+    }
+    const w = Math.min(cell.w, cell.maxWidth)
+    result[i] = {...cell, x, w}
+    end = x + w
+  }
+  return result
+}
+
 function rowSpot(row, rects, w, h, width) {
   if (!row.items.length || (!row.closed && row.cursor + w <= width + PCT_EPS)) { return {x: row.cursor, y: row.top} }
   let free = [{x: 0, y: row.top, w: width, h: row.bottom - row.top}]

@@ -52,6 +52,15 @@ class TileGrid(JSComponent, ListLike):
 
     close_action = param.Selector(default=None, objects=[None, "hide", "remove"])
 
+    compact_first_row = param.Boolean(
+        default=False,
+        doc="""
+        Limit tiles along the top edge to the pixel `max_width` in their
+        layout entry. If every tile there has a limit, align them together
+        on the left. Other rows and the grid used for editing keep their
+        full column widths.""",
+    )
+
     editable = param.Boolean(
         default=True,
         doc="""
@@ -180,7 +189,8 @@ class TileGrid(JSComponent, ListLike):
         default=[],
         doc="""
         The authored layout, one dict per tile with `index`, `width` (percent),
-        `height` (px) and `visible`. A tile whose `height` is None or left out
+        `height` (px) and `visible`. An optional `max_width` (px) applies only
+        with `compact_first_row`. A tile whose `height` is None or left out
         is sized to its content and follows it as the content grows or
         shrinks. Narrower containers derive their layout
         from it (see `responsive_mode`); it is only modified by edits made
