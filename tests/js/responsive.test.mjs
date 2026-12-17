@@ -41,6 +41,16 @@ for (const [count, maxWidth, lines] of [[7, 520, [2, 5]], [8, 650, [4, 4]], [3, 
   })
 }
 
+test("compactRows fits the widest natural child without shrinking fixed controls", () => {
+  const cells = [260, 145, 260, 220, 260].map((naturalWidth, i) => ({
+    x: 0, y: i * 100, w: 1000, h: 100, naturalWidth,
+  }))
+  const {rects} = compactRows(cells, 1000)
+  assert.deepEqual(rects.map(r => [r.x, r.y, r.w]), [
+    [0, 0, 260], [370, 0, 260], [0, 100, 260], [370, 100, 260], [740, 100, 260],
+  ])
+})
+
 test("compactRows starts a new group after a mixed row and respects visual order and line heights", () => {
   const cells = [
     {x: 500, y: 0, w: 500, h: 80, maxWidth: 350},

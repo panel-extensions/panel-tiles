@@ -5,8 +5,11 @@ import pytest
 
 pytest.importorskip("playwright")
 
-from panel.pane import Markdown
+from bokeh.plotting import figure
+from panel import Column
+from panel.pane import Bokeh, Markdown
 from panel.tests.util import serve_component, wait_until
+from panel.widgets import Button, TextInput, Toggle
 from playwright.sync_api import expect
 
 from panel_tiles import TileGrid
@@ -118,13 +121,15 @@ def test_compact_rows_fill_from_the_bottom(page, layout_mode, count, cap, lines,
     """The chart follows the reflowed lines, and switching off restores every cell."""
     layout = [{**spec(50, 100, i), "max_width": cap} for i in range(count)] + [spec(100, 200, count)]
     grid = TileGrid(
-        objects=[Markdown(str(i)) for i in range(count)] + [Markdown("Chart")],
+        objects=[Markdown(str(i)) for i in range(count)] + [Markdown("Chart", sizing_mode="stretch_width")],
         width=2560,
         layout=layout,
         layout_mode=layout_mode,
         editable=False,
     )
-    serve_component(page, grid)
+    toggle = Toggle(label="Toggle compaction")
+    toggle.link(grid, value="compact_rows")
+    serve_component(page, Column(toggle, grid))
     items = page.locator(".muuri-grid-item")
     expect(items).to_have_count(count + 1)
     root = page.locator(".muuri-grid")
@@ -132,13 +137,21 @@ def test_compact_rows_fill_from_the_bottom(page, layout_mode, count, cap, lines,
     chart_height = 200 + 2 * MARGIN
     original_height = (count + 1) // 2 * row_height + chart_height
     expect(root).to_have_css("height", f"{original_height}px")
-    wait_until(lambda: items.last.bounding_box()["y"] == items.first.bounding_box()["y"] + original_height - chart_height, page)
-    before = items.evaluate_all("els => els.map(el => el.getBoundingClientRect().toJSON())")
+
+    # CSS translations can introduce subpixel rounding even on an integer grid.
+    def positions():
+        return items.evaluate_all("""els => els.map(el => {
+            const {x, y, width, height} = el.getBoundingClientRect()
+            return {x: Math.round(x), y: Math.round(y), width, height}
+        })""")
+
+    wait_until(lambda: items.last.bounding_box()["y"] == pytest.approx(items.first.bounding_box()["y"] + original_height - chart_height, abs=0.1), page)
+    before = positions()
     assert before[0]["width"] == 1260
 
-    grid.compact_rows = True
+    page.get_by_role("button", name="Toggle compaction").click()
     expect(root).to_have_css("height", f"{len(lines) * row_height + chart_height}px")
-    boxes = items.evaluate_all("els => els.map(el => el.getBoundingClientRect().toJSON())")
+    boxes = positions()
     left, top = before[0]["x"], before[0]["y"]
     assert [(b["x"], b["y"], b["width"]) for b in boxes[:-1]] == [
         (left + col * (tile_width + 2 * MARGIN), top + row * row_height, tile_width) for row, size in enumerate(lines) for col in range(size)
@@ -147,10 +160,76 @@ def test_compact_rows_fill_from_the_bottom(page, layout_mode, count, cap, lines,
     assert boxes[-1]["width"] == 2540
     assert boxes[-1]["y"] == top + len(lines) * row_height
 
-    grid.compact_rows = False
+    page.get_by_role("button", name="Toggle compaction").click()
     expect(root).to_have_css("height", f"{original_height}px")
-    assert items.evaluate_all("els => els.map(el => el.getBoundingClientRect().toJSON())") == before
+    assert positions() == before
     assert grid.layout == layout
+
+
+def test_compact_rows_follow_natural_widths_and_viewport(page):
+    """Fixed widgets and short text share columns above a plot that fills the grid."""
+    page.set_viewport_size({"width": 1000, "height": 800})
+    plot = figure(sizing_mode="stretch_width", height=150)
+    plot.line([0, 1], [1, 0])
+    controls = [TextInput(width=200, margin=(5, 10)) for _ in range(4)]
+    layout = [spec(50, 80, i) for i in range(5)] + [spec(100, 200, 5)]
+    grid = TileGrid(
+        objects=[*controls, Markdown("Ready"), Bokeh(plot)],
+        layout=layout,
+        compact_rows=True,
+        layout_mode="rows",
+        sizing_mode="stretch_width",
+        margin=0,
+    )
+    serve_component(page, grid)
+    items = page.locator(".muuri-grid-item")
+    expect(items).to_have_count(6)
+    expect(items.first).to_have_css("width", "230px")
+    expect(items.last).to_have_css("width", "980px")
+    wait_until(lambda: items.nth(1).bounding_box()["y"] == items.first.bounding_box()["y"] + 100, page)
+    assert items.nth(4).bounding_box()["x"] == items.first.bounding_box()["x"] + 750
+    page.set_viewport_size({"width": 750, "height": 800})
+    expect(items.last).to_have_css("width", "730px")
+    wait_until(lambda: items.nth(1).bounding_box()["y"] == items.first.bounding_box()["y"], page)
+    assert items.nth(2).bounding_box()["x"] == items.first.bounding_box()["x"]
+    assert items.nth(2).bounding_box()["y"] == items.first.bounding_box()["y"] + 100
+    assert items.nth(4).bounding_box()["width"] == 230
+    assert grid.layout == layout
+
+
+def test_compact_rows_include_child_max_width_and_card_styles(page):
+    """The child maximum excludes its margin, custom card padding and borders."""
+    grid = TileGrid(
+        objects=[Markdown("Revenue", max_width=200, margin=10) for _ in range(3)],
+        layout=[spec(50, 100, i) for i in range(3)],
+        width=1068,
+        stylesheets=[".muuri-grid-item { padding: 12px; border: 1px solid grey; }"],
+        compact_rows=True,
+    )
+    serve_component(page, grid)
+    items = page.locator(".muuri-grid-item")
+    expect(items.first).to_have_css("width", "246px")
+    expect(items.last).to_have_css("width", "246px")
+
+
+def test_compact_rows_remeasure_intrinsic_text(page):
+    """A text update can change intrinsic width without changing the tile or its height."""
+    text = Markdown("Status")
+    toggle = Button(label="Toggle")
+
+    def change_text(event):
+        text.object = "Status" if event.new % 2 == 0 else "Waiting for the next scheduled delivery"
+
+    toggle.on_click(change_text)
+    grid = TileGrid(objects=[text], layout=[spec(100, 100, 0)], width=900, compact_rows=True)
+    serve_component(page, Column(toggle, grid))
+    item = page.locator(".muuri-grid-item")
+    wait_until(lambda: 0 < item.bounding_box()["width"] < 150, page)
+    before = item.bounding_box()["width"]
+    page.get_by_role("button", name="Toggle").click()
+    wait_until(lambda: 200 < item.bounding_box()["width"] < 500, page)
+    page.get_by_role("button", name="Toggle").click()
+    wait_until(lambda: item.bounding_box()["width"] == before, page)
 
 
 def test_compact_rows_restart_below_a_mixed_row(page):
@@ -162,7 +241,8 @@ def test_compact_rows_restart_below_a_mixed_row(page):
         {**spec(50, 100, 4), "max_width": 210},
         {**spec(50, 100, 5), "max_width": 210},
     ]
-    grid = TileGrid(objects=[Markdown(str(i)) for i in range(6)], width=1000, layout=layout, compact_rows=True, layout_mode="rows")
+    objects = [Markdown(str(i), sizing_mode="stretch_width" if i == 3 else None) for i in range(6)]
+    grid = TileGrid(objects=objects, width=1000, layout=layout, compact_rows=True, layout_mode="rows")
     serve_component(page, grid)
     items = page.locator(".muuri-grid-item")
     expect(items).to_have_count(6)

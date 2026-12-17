@@ -112,7 +112,7 @@ export function compactRows(cells, width) {
   const rows = groupByInterval(ordered, c => c.y, c => c.y + c.h, PX_EPS)
   const groups = []
   for (const row of rows) {
-    const capped = row.every(c => c.maxWidth > 0)
+    const capped = row.every(c => c.maxWidth > 0 || c.naturalWidth > 0)
     const previous = groups.at(-1)
     if (capped && previous?.capped) {
       previous.tiles.push(...row)
@@ -126,7 +126,11 @@ export function compactRows(cells, width) {
   let height = 0
   for (const {capped, tiles} of groups) {
     const bottom = Math.max(...tiles.map(c => c.y + c.h))
-    if (!width || !capped || !tiles.some(c => c.w > c.maxWidth)) {
+    // A natural width needs enough room for the widest control. Explicit
+    // layout limits are hard ceilings, even in a group with fixed controls.
+    const natural = Math.max(...tiles.map(c => c.naturalWidth || 0))
+    const cap = Math.min(natural || Infinity, ...tiles.map(c => c.maxWidth || Infinity))
+    if (!width || !capped || !tiles.some(c => (c.available ?? c.w) > (c.maxWidth || natural))) {
       if (shift) {
         for (const {order, y} of tiles) { rects[order] = {...cells[order], y: y + shift} }
       }
@@ -134,8 +138,7 @@ export function compactRows(cells, width) {
       continue
     }
 
-    const cap = Math.min(...tiles.map(c => c.maxWidth))
-    const min = Math.min(cap, Math.max(...tiles.map(c => c.minWidth || 1)))
+    const min = Math.min(cap, Math.max(natural, ...tiles.map(c => c.minWidth || 1)))
     const columns = Math.min(Math.ceil(width / cap), Math.max(1, Math.floor(width / min)))
     const w = Math.min(cap, width / columns)
     // When no equal division satisfies both limits, put the excess between columns.

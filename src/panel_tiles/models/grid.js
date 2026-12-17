@@ -891,6 +891,22 @@ export async function render({model, el, view}) {
   let toolbarUI = null
   let displayed = {band: null, source: "base", sig: null}
 
+  function naturalWidth(el, i, minWidth, gap, available) {
+    const content = observed.get(el)
+    const hint = model._compact_widths[i]
+    if (!hint || !content || fillsWidth(content.child_model)) { return null }
+    let width = content.naturalWidth
+    if (hint === "auto") {
+      if (!width || width + gap >= available) { return null }
+    } else {
+      // Account for stylesheets overriding the default card padding and border.
+      const style = getComputedStyle(el)
+      width = hint - (model.card ? 10 : 0) + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+        + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth)
+    }
+    return Math.max(minWidth, width + gap)
+  }
+
   grid.on("layoutStart", items => {
     container.classList.remove("muuri-compact")
     if (!model.compact_rows || !items.length) { return }
@@ -903,10 +919,15 @@ export async function render({model, el, view}) {
       const {left: x, top: y} = item.getPosition()
       const {width: w, height: h} = outerSize(item)
       const gap = w - item.getWidth()
-      const cap = "max_width" in (custom?.[i] ?? {}) ? custom[i].max_width : model.layout[i]?.max_width
-      const maxWidth = Number.isFinite(cap) && cap > 0 ? Math.min(cap + gap, parseFloat(el.dataset.maxWidth) || Infinity) : null
+      const spec = "max_width" in (custom?.[i] ?? {}) ? custom[i] : model.layout[i] ?? {}
+      const cap = spec.max_width
+      const maxWidth = Number.isFinite(cap) && cap > 0 ? cap + gap : null
       const minWidth = minimumWidth(el, gap, minColWidth())
-      return {x, y, w, h, maxWidth, minWidth, gap}
+      // A child max_width may already have clamped the cell before packing.
+      const span = parseFloat(el.dataset.fitWidth || el.dataset.width)
+      const available = el.dataset.maxWidth ? width * span / 100 : w
+      const natural = "max_width" in spec ? null : naturalWidth(el, i, minWidth, gap, available)
+      return {x, y, w, h, maxWidth, naturalWidth: natural, available, minWidth, gap}
     })
     const {rects, height} = compactRows(cells, width)
     if (rects.every((r, i) => r === cells[i])) { return }
@@ -921,7 +942,6 @@ export async function render({model, el, view}) {
     })
     container.classList.add("muuri-compact")
   })
-  model.on("compact_rows", () => grid.layout(true))
 
   function referenceWidth() {
     if (model.reference_width) { return model.reference_width }
@@ -1034,23 +1054,54 @@ export async function render({model, el, view}) {
   const observed = new Map()
   const dirty = new Set()
   let remeasureTimer = null
-  const contentObserver = new ResizeObserver((entries) => {
-    for (const entry of entries) { dirty.add(entry.target) }
+  function markDirty(child) {
+    dirty.add(child)
     if (remeasureTimer === null) { remeasureTimer = setTimeout(remeasure, REMEASURE_MS) }
+  }
+  const contentObserver = new ResizeObserver(entries => {
+    for (const entry of entries) { markDirty(entry.target) }
   })
 
-  function observeContent(item_el, child, child_model) {
-    const current = observed.get(item_el)
-    if (current?.child !== child) {
-      if (current) { contentObserver.unobserve(current.child) }
-      contentObserver.observe(child)
+  // A pane can inherit horizontal stretching from the plot it wraps.
+  function fillsWidth(child_model) {
+    return ["stretch_width", "stretch_both", "scale_width", "scale_both"].includes(child_model.sizing_mode)
+  }
+
+  function watchIntrinsicWidth(content, i) {
+    const {child, child_model} = content
+    if (!model.compact_rows || model._compact_widths[i] !== "auto" || fillsWidth(child_model)) {
+      content.mutations?.disconnect()
+      content.mutations = null
+      content.naturalWidth = null
+      return
     }
-    observed.set(item_el, {child, child_model})
+    markDirty(child)
+    if (content.mutations) { return }
+    // Replacing text can leave the child's border box exactly the same size.
+    content.mutations = new MutationObserver(() => markDirty(child))
+    content.mutations.observe(child.shadowRoot ?? child, {childList: true, characterData: true, subtree: true})
+  }
+
+  model.on(["compact_rows", "_compact_widths", "card"], () => {
+    for (const [el, content] of observed) { watchIntrinsicWidth(content, ids.indexOf(el.dataset.id)) }
+    grid.layout(true)
+  })
+
+  function observeContent(item_el, child, child_model, i) {
+    let content = observed.get(item_el)
+    if (content?.child !== child) {
+      unobserveContent(item_el)
+      contentObserver.observe(child)
+      content = {child, child_model}
+      observed.set(item_el, content)
+    }
+    watchIntrinsicWidth(content, i)
   }
 
   function unobserveContent(item_el) {
     const current = observed.get(item_el)
     if (!current) { return }
+    current.mutations?.disconnect()
     contentObserver.unobserve(current.child)
     dirty.delete(current.child)
     observed.delete(item_el)
@@ -1064,17 +1115,31 @@ export async function render({model, el, view}) {
       return
     }
     const tiles = []
-    for (const [item_el, {child, child_model}] of observed) {
-      if (!dirty.has(child)) { continue }
-      if (!item_el.hasAttribute(CONTENT_HEIGHT) || !item_el.isConnected || !grid.getItem(item_el)?.isVisible()) { continue }
-      tiles.push({item_el, child, child_model, previous: item_el.style.height})
+    const intrinsic = []
+    for (const [item_el, content] of observed) {
+      const {child, child_model} = content
+      if (!dirty.has(child) || !item_el.isConnected || !grid.getItem(item_el)?.isVisible()) { continue }
+      if (content.mutations) { intrinsic.push({item_el, content, width: item_el.style.width}) }
+      if (item_el.hasAttribute(CONTENT_HEIGHT)) {
+        tiles.push({item_el, child, child_model, previous: item_el.style.height})
+      }
     }
     dirty.clear()
+    // Measure the whole card, including padding and child margins, independently
+    // of the current column. Batch writes and reads before restoring the cells.
+    for (const {item_el} of intrinsic) { item_el.style.setProperty("width", "max-content", "important") }
+    let changed = false
+    for (const {item_el, content} of intrinsic) {
+      const width = item_el.offsetWidth
+      if (Math.abs(width - content.naturalWidth) <= 1) { continue }
+      content.naturalWidth = width
+      changed = true
+    }
+    for (const {item_el, width} of intrinsic) { item_el.style.width = width }
     // Tiles are absolutely positioned, so clearing every height before reading
     // any of them costs a single forced layout.
     for (const tile of tiles) { tile.item_el.style.height = "" }
     for (const tile of tiles) { tile.height = getInitialHeight(tile.child, tile.child_model, tile.item_el) }
-    let changed = false
     for (const {item_el, height, previous} of tiles) {
       if (!height) {
         item_el.style.height = previous
@@ -1102,6 +1167,7 @@ export async function render({model, el, view}) {
     observer.disconnect()
     edgeObserver.disconnect()
     contentObserver.disconnect()
+    for (const content of observed.values()) { content.mutations?.disconnect() }
     observed.clear()
     dirty.clear()
     clearTimeout(remeasureTimer)
@@ -1432,7 +1498,7 @@ export async function render({model, el, view}) {
           existing.removeAttribute("data-max-width")
         }
         child_to_item.set(child, existing)
-        observeContent(existing, child, child_model)
+        observeContent(existing, child, child_model, i)
         continue
       }
       const item = create_item(child)
@@ -1444,7 +1510,7 @@ export async function render({model, el, view}) {
         item.setAttribute("data-max-width", child_model.max_width.toString())
       }
       container.appendChild(item)
-      observeContent(item, child, child_model)
+      observeContent(item, child, child_model, i)
       if (mid) { model_id_to_item.set(mid, item) }
       added.push(item)
       added_models.push(child_model)

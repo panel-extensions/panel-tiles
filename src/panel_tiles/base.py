@@ -16,6 +16,23 @@ DIST_PATH = BASE_PATH / "dist"
 extension_dirs["panel-tiles"] = DIST_PATH
 
 
+def _compact_width(child, spec, card):
+    if "max_width" in spec:
+        return spec["max_width"]
+    if child.sizing_mode in ("stretch_width", "stretch_both", "scale_width", "scale_both"):
+        return None
+    width = child.width or child.max_width
+    if width is None:
+        return "auto"
+    margin = child.margin or 0
+    if isinstance(margin, tuple):
+        horizontal = margin[1] + margin[-1]
+    else:
+        horizontal = 2 * margin
+    # grid.css gives cards 5px padding on each side.
+    return width + horizontal + (10 if card else 0)
+
+
 class _TileIndex(param.Integer):
     """An index into the owner's `objects`, rejected when out of range."""
 
@@ -55,8 +72,8 @@ class TileGrid(JSComponent, ListLike):
     compact_rows = param.Boolean(
         default=False,
         doc="""
-        Reflow consecutive rows where every layout entry has a `max_width`
-        in pixels. Tiles share equal-width columns, with any short line
+        Reflow consecutive rows of tiles with a natural width or a layout
+        `max_width`. Tiles share equal-width columns, with any short line
         first and aligned left. Mixed rows and the grid used for editing
         keep their original columns.""",
     )
@@ -248,6 +265,8 @@ class TileGrid(JSComponent, ListLike):
 
     objects = Children(doc="Items in the grid.")
 
+    _compact_widths = param.List(default=[])
+
     _bundle = DIST_PATH / "panel-tiles.bundle.js"
     _esm = BASE_PATH / "models" / "grid.js"
     _esm_shared = {"responsive": BASE_PATH / "models" / "responsive.js"}
@@ -283,6 +302,8 @@ class TileGrid(JSComponent, ListLike):
         if self.selected is not None:
             _check_tile_index(self, self.selected)
         self.param.watch(self._track_selected, "objects")
+        self._width_watchers = []
+        self._watch_widths()
         self._update_bands()
         self.preview_band = preview_band
         if self.local_save and not self.name:
@@ -293,6 +314,22 @@ class TileGrid(JSComponent, ListLike):
                 UserWarning,
                 stacklevel=2,
             )
+
+    @param.depends("objects", "compact_rows", watch=True)
+    def _watch_widths(self):
+        for watcher in self._width_watchers:
+            watcher.inst.param.unwatch(watcher)
+        self._width_watchers = []
+        if self.compact_rows:
+            self._width_watchers = [child.param.watch(self._update_widths, ["width", "max_width", "margin", "sizing_mode"]) for child in self.objects]
+        self._update_widths()
+
+    @param.depends("card", "layout", watch=True)
+    def _update_widths(self, *events):
+        if not self.compact_rows:
+            self._compact_widths = []
+            return
+        self._compact_widths = [_compact_width(child, self.layout[i] if i < len(self.layout) else {}, self.card) for i, child in enumerate(self.objects)]
 
     def _track_selected(self, event):
         if self.selected is None:
