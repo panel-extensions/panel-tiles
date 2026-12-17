@@ -11,6 +11,7 @@ from panel_tiles.base import DIST_PATH
 def test_grid_defaults():
     grid = TileGrid(objects=[Markdown("A")])
 
+    assert grid.compact_rows is False
     assert grid.editable is True
     assert grid.fill_gaps is True
     assert grid.local_save is False
@@ -54,6 +55,46 @@ def test_grid_serializes_parameters_to_bokeh_model():
     assert len(model.data.objects) == 2
     assert model.data.objects[1].width == 300
     assert model.data.objects[1].height == 100
+
+
+def test_grid_toggling_compact_rows_preserves_layout():
+    layout = [{"width": 50, "max_width": 320}, {"width": 50}]
+    grid = TileGrid(objects=[Markdown("Revenue"), Markdown("Chart")], layout=layout, compact_rows=True)
+    model = grid.get_root()
+
+    assert model.data.compact_rows is True
+    assert model.data.layout == layout
+    grid.compact_rows = False
+    assert model.data.compact_rows is False
+    assert model.data.layout == layout
+
+
+@pytest.mark.parametrize("mode", [None, "fixed", "stretch_height", "scale_height", "stretch_width", "stretch_both", "scale_width", "scale_both"])
+@pytest.mark.parametrize(("sizes", "expected"), [({}, "auto"), ({"width": 180}, 210), ({"max_width": 240}, 270)])
+def test_compact_widths_follow_horizontal_sizing(mode, sizes, expected):
+    """Only non-stretching children need a measured or declared width, including margins and card padding."""
+    child = Markdown("Sales", sizing_mode=mode, margin=(5, 10), **sizes)
+    grid = TileGrid(objects=[child], compact_rows=True)
+    if mode in ("stretch_width", "stretch_both", "scale_width", "scale_both"):
+        expected = None
+    assert grid._compact_widths == [expected]
+
+
+def test_compact_widths_follow_children_without_changing_layout():
+    child = Markdown("Sales", width=180, margin=(0, 3, 0, 7))
+    layout = [{"width": 50}, {"width": 50, "max_width": 320}]
+    grid = TileGrid(objects=[child, Markdown("Profit", width=210)], layout=layout, compact_rows=True)
+    model = grid.get_root()
+    assert model.data._compact_widths == [200, 320]
+    child.width = 230
+    assert model.data._compact_widths == [250, 320]
+    grid.card = False
+    assert model.data._compact_widths == [240, 320]
+    grid.objects = [Markdown("New"), child]
+    assert model.data._compact_widths == ["auto", 320]
+    grid.compact_rows = False
+    assert model.data._compact_widths == []
+    assert grid.layout == model.data.layout == layout
 
 
 def test_grid_serializes_responsive_parameters():

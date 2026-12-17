@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import {test} from "node:test"
 
 import {
-  FIT_SLACK_PCT, SWAP_THRESHOLD, allocateColumns, balancedPartition, bandWidth, dragProbe, dropTarget, fitRows, generateLayout,
+  FIT_SLACK_PCT, SWAP_THRESHOLD, allocateColumns, balancedPartition, bandWidth, compactRows, dragProbe, dropTarget, fitRows, generateLayout,
   moveIndex, packLayout, packRows, planRowResize, planRowSplit, resolveLayout, resolveRowResize, resolveRowSplit, snapEdge,
   widthPercent,
 } from "../../src/panel_tiles/models/responsive.js"
@@ -24,6 +24,67 @@ function order(layout) {
 function generate(layout, width, options = {}) {
   return generateLayout(layout, {width, referenceWidth: REF, ...options})
 }
+
+for (const [count, maxWidth, lines] of [[7, 520, [2, 5]], [8, 650, [4, 4]], [3, 520, [3]]]) {
+  test(`compactRows puts the remainder first: ${count} tiles in lines of ${lines}`, () => {
+    const cells = Array.from({length: count}, (_, i) => ({
+      x: (i % 2) * 1280, y: Math.floor(i / 2) * 100, w: 1280, h: 100, maxWidth,
+    }))
+    const chart = {x: 0, y: Math.ceil(count / 2) * 100, w: 2560, h: 300}
+    const {rects, height} = compactRows([...cells, chart], 2560)
+    const w = 2560 / Math.ceil(2560 / maxWidth)
+    const expected = lines.flatMap((n, row) => Array.from({length: n}, (_, col) => [col * w, row * 100, w]))
+    assert.deepEqual(rects.slice(0, -1).map(r => [r.x, r.y, r.w]), expected)
+    assert.deepEqual(rects.at(-1), {...chart, y: lines.length * 100})
+    assert.equal(height, lines.length * 100 + 300)
+    assert.equal(cells[0].w, 1280)
+  })
+}
+
+test("compactRows fits the widest natural child without shrinking fixed controls", () => {
+  const cells = [260, 145, 260, 220, 260].map((naturalWidth, i) => ({
+    x: 0, y: i * 100, w: 1000, h: 100, naturalWidth,
+  }))
+  const {rects} = compactRows(cells, 1000)
+  assert.deepEqual(rects.map(r => [r.x, r.y, r.w]), [
+    [0, 0, 260], [370, 0, 260], [0, 100, 260], [370, 100, 260], [740, 100, 260],
+  ])
+})
+
+test("compactRows starts a new group after a mixed row and respects visual order and line heights", () => {
+  const cells = [
+    {x: 500, y: 0, w: 500, h: 80, maxWidth: 350},
+    {x: 0, y: 0, w: 500, h: 100, maxWidth: 260},
+    {x: 0, y: 100, w: 1000, h: 90, maxWidth: 260},
+    {x: 0, y: 190, w: 500, h: 200, maxWidth: 250},
+    {x: 500, y: 190, w: 500, h: 200},
+    {x: 0, y: 390, w: 1000, h: 70, maxWidth: 210},
+  ]
+  const {rects, height} = compactRows(cells, 1000)
+  assert.deepEqual(rects.map(r => [r.x, r.y, r.w]), [
+    [250, 0, 250], [0, 0, 250], [500, 0, 250], [0, 100, 500], [500, 100, 500], [0, 300, 200],
+  ])
+  assert.equal(height, 370)
+})
+
+test("compactRows leaves narrow cells and stacks alongside uncapped tiles alone", () => {
+  const cells = [
+    {x: 0, y: 0, w: 200, h: 100, maxWidth: 250},
+    {x: 200, y: 0, w: 200, h: 100, maxWidth: 250},
+    {x: 0, y: 100, w: 200, h: 200},
+    {x: 200, y: 100, w: 200, h: 100, maxWidth: 150},
+    {x: 200, y: 200, w: 200, h: 100, maxWidth: 150},
+  ]
+  assert.deepEqual(compactRows(cells, 400), {rects: cells, height: 300})
+})
+
+test("compactRows keeps columns within a narrow range of allowed widths", () => {
+  const cells = Array.from({length: 5}, (_, i) => ({x: 0, y: i * 100, w: 1000, h: 100, minWidth: 280, maxWidth: 300}))
+  const {rects} = compactRows(cells, 1000)
+  assert.deepEqual(rects.map(r => [r.x, r.y, r.w]), [
+    [0, 0, 300], [350, 0, 300], [0, 100, 300], [350, 100, 300], [700, 100, 300],
+  ])
+})
 
 test("packLayout places tiles first-fit into gaps", () => {
   const rects = packLayout([

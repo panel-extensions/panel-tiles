@@ -102,6 +102,63 @@ export function packRows(entries, width) {
   return {rects, rows: bands, height: bands.length ? bands[bands.length - 1].bottom : 0}
 }
 
+/** Reflow consecutive capped rows without changing the cells used for editing.
+ * All dimensions, including the width limits, include the tile margins.
+ */
+export function compactRows(cells, width) {
+  // Tiles stacked beside a taller neighbour share its band. Moving only
+  // part of that band could overlap a tile that should stay in place.
+  const ordered = cells.map((cell, order) => ({...cell, order}))
+  const rows = groupByInterval(ordered, c => c.y, c => c.y + c.h, PX_EPS)
+  const groups = []
+  for (const row of rows) {
+    const capped = row.every(c => c.maxWidth > 0 || c.naturalWidth > 0)
+    const previous = groups.at(-1)
+    if (capped && previous?.capped) {
+      previous.tiles.push(...row)
+    } else {
+      groups.push({capped, tiles: row})
+    }
+  }
+
+  const rects = cells.slice()
+  let shift = 0
+  let height = 0
+  for (const {capped, tiles} of groups) {
+    const bottom = Math.max(...tiles.map(c => c.y + c.h))
+    // A natural width needs enough room for the widest control. Explicit
+    // layout limits are hard ceilings, even in a group with fixed controls.
+    const natural = Math.max(...tiles.map(c => c.naturalWidth || 0))
+    const cap = Math.min(natural || Infinity, ...tiles.map(c => c.maxWidth || Infinity))
+    if (!width || !capped || !tiles.some(c => (c.available ?? c.w) > (c.maxWidth || natural))) {
+      if (shift) {
+        for (const {order, y} of tiles) { rects[order] = {...cells[order], y: y + shift} }
+      }
+      height = bottom + shift
+      continue
+    }
+
+    const min = Math.min(cap, Math.max(natural, ...tiles.map(c => c.minWidth || 1)))
+    const columns = Math.min(Math.ceil(width / cap), Math.max(1, Math.floor(width / min)))
+    const w = Math.min(cap, width / columns)
+    // When no equal division satisfies both limits, put the excess between columns.
+    const step = columns > 1 ? (width - w) / (columns - 1) : 0
+    tiles.sort((a, b) => a.y - b.y || a.x - b.x)
+    height = tiles[0].y + shift
+    for (let i = 0; i < tiles.length;) {
+      const count = (tiles.length - i) % columns || columns
+      const line = tiles.slice(i, i + count)
+      line.forEach(({order}, col) => {
+        rects[order] = {...cells[order], x: col * step, y: height, w}
+      })
+      height += Math.max(...line.map(c => c.h))
+      i += count
+    }
+    shift = height - bottom
+  }
+  return {rects, height}
+}
+
 function rowSpot(row, rects, w, h, width) {
   if (!row.items.length || (!row.closed && row.cursor + w <= width + PCT_EPS)) { return {x: row.cursor, y: row.top} }
   let free = [{x: 0, y: row.top, w: width, h: row.bottom - row.top}]

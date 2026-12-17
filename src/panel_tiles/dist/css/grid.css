@@ -84,6 +84,16 @@
   overflow: auto;
 }
 
+/* Override inline layout sizes only while displaying the reflowed grid. */
+.muuri-grid.muuri-compact:not(.muuri-editing) {
+  height: var(--tile-compact-height) !important;
+}
+
+.muuri-grid.muuri-compact:not(.muuri-editing) > .muuri-compacted {
+  width: var(--tile-compact-width) !important;
+  translate: var(--tile-compact-offset);
+}
+
 .muuri-grid-item.muuri-item-hidden {
   z-index: 0;
 }

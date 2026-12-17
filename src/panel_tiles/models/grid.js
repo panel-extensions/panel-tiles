@@ -3,7 +3,7 @@ import Muuri from "https://esm.sh/muuri@0.9.5"
 import interact from "https://esm.sh/interactjs@1.10.27"
 
 import {
-  DEFAULT_REFERENCE_WIDTH, bandWidth, dragProbe, dropTarget, fitRows, moveIndex, packRows, planRowResize, planRowSplit,
+  DEFAULT_REFERENCE_WIDTH, bandWidth, compactRows, dragProbe, dropTarget, fitRows, moveIndex, packRows, planRowResize, planRowSplit,
   resolveLayout, resolveRowResize, resolveRowSplit, snapEdge, widthPercent,
 } from "./responsive.js"
 
@@ -34,7 +34,9 @@ function getBandForWidth(breakpoints, width) {
 
 function saveToLS(name, value) {
   if (!window.localStorage) { return }
-  window.localStorage.setItem(getLSKey(name), JSON.stringify(value))
+  // Width limits belong to the app, not the user's saved arrangement.
+  const saved = JSON.stringify(value, (key, v) => key === "max_width" ? undefined : v)
+  window.localStorage.setItem(getLSKey(name), saved)
 }
 
 function getFromLS(name) {
@@ -42,6 +44,14 @@ function getFromLS(name) {
   try {
     return JSON.parse(window.localStorage.getItem(getLSKey(name)))
   } catch { return null }
+}
+
+function applyWidthHints(layout, source) {
+  layout.forEach((spec, i) => {
+    if (!spec) { return }
+    const cap = source?.[i]?.max_width
+    if (cap === undefined) { delete spec.max_width } else { spec.max_width = cap }
+  })
 }
 
 function exportLayout(grid, modelIds) {
@@ -138,11 +148,20 @@ function resizeToSpec(grid, el, spec, minColWidth) {
   el.toggleAttribute(CONTENT_HEIGHT, spec?.height == null)
 }
 
+// Muuri needs the original cell sizes for packing and editing.
+function refreshItems(grid) {
+  const classes = grid.getElement().classList
+  const compact = classes.contains("muuri-compact")
+  if (compact) { classes.remove("muuri-compact") }
+  grid.refreshItems()
+  if (compact) { classes.add("muuri-compact") }
+}
+
 function resizeItem(grid, el, width, height, minColWidth, notify=true) {
   setAuthoredWidth(el, width)
   applyDisplayWidth(grid, el, minColWidth)
   if (height == null) { el.style.height = "" } else { el.style.height = `${height}px` }
-  if (notify) { grid.refreshItems(); grid.layout() }
+  if (notify) { refreshItems(grid); grid.layout() }
 }
 
 function restoreFit(el, fit) {
@@ -249,13 +268,21 @@ function outerSize(item) {
   return {width: item.getWidth() + m.left + m.right, height: item.getHeight() + m.top + m.bottom}
 }
 
+function layoutHeight(grid, height) {
+  const borders = grid._boxSizing === "border-box" ? grid._borderTop + grid._borderBottom : 0
+  return `${height + borders}px`
+}
+
+function minimumWidth(el, gap, minColWidth) {
+  return Math.max(MIN_TILE_WIDTH + gap, parseFloat(el.dataset.minWidth) || 0, minColWidth || 0)
+}
+
 /** Muuri `layout` option placing items with `packRows`; `onRows` receives the rows with their items. */
 function rowLayout(onRows) {
   return (grid, id, items, width, height, callback) => {
     const {rects, rows, height: total} = packRows(items.map(outerSize), width)
     onRows({rows, rects, items})
-    const borders = grid._boxSizing === "border-box" ? grid._borderTop + grid._borderBottom : 0
-    callback({id, items, slots: rects.flatMap(r => [r.x, r.y]), styles: {height: `${total + borders}px`}})
+    callback({id, items, slots: rects.flatMap(r => [r.x, r.y]), styles: {height: layoutHeight(grid, total)}})
   }
 }
 
@@ -322,7 +349,7 @@ function make_editable(model, container, grid, state, onCommit, onSelect) {
       const mins = items.map(item => {
         const el = item.getElement()
         const m = item.getMargin()
-        return Math.max(MIN_TILE_WIDTH + m.left + m.right, parseFloat(el.getAttribute("data-min-width")) || 0, minColWidth() || 0)
+        return minimumWidth(el, m.left + m.right, minColWidth())
       })
       const maxes = items.map(item => parseFloat(item.getElement().getAttribute("data-max-width")) || Infinity)
       plan = planRowSplit(plan, boxes, mins, maxes)
@@ -399,6 +426,7 @@ function make_editable(model, container, grid, state, onCommit, onSelect) {
   }
 
   function reset() {
+    container.classList.remove("muuri-editing")
     stopResize()
     clearResizeState()
     container.classList.remove("muuri-no-select")
@@ -411,9 +439,10 @@ function make_editable(model, container, grid, state, onCommit, onSelect) {
   }
 
   function onPointerDown(e) {
-    const handle = e.composedPath().find(n => n.classList?.contains("muuri-handle") && n.classList.contains("resize"))
+    const handle = e.composedPath().find(n => n.classList?.contains("muuri-handle"))
     const el = handle?.closest(".muuri-grid-item")
-    if (!el || el.parentElement !== container) { return }
+    if (!el || el.parentElement !== container || !handle.classList.contains("resize")) { return }
+    if (model.compact_rows) { container.classList.add("muuri-editing") }
     const item = grid.getItem(el)
     const margin = item.getMargin()
     press = {
@@ -442,6 +471,7 @@ function make_editable(model, container, grid, state, onCommit, onSelect) {
   }
 
   function onPointerUp() {
+    container.classList.remove("muuri-editing")
     if (resizeStart?.raw && !state.interacting) {
       clearResizeState()
       resizeStart = null
@@ -450,6 +480,7 @@ function make_editable(model, container, grid, state, onCommit, onSelect) {
   }
 
   function onPointerLost(e) {
+    container.classList.remove("muuri-editing")
     if (press && e.pointerId === press.pointerId) { stopResize() }
   }
 
@@ -522,7 +553,7 @@ function make_editable(model, container, grid, state, onCommit, onSelect) {
         const split = ours && !!resizeStart.plan?.split
         if (split && resizeStart.decision) { applySplit(resizeStart.plan, resizeStart.decision, w) }
         // A neighbour's width applies at once, so an animated move would let its right edge swing in and back out.
-        grid.refreshItems(); grid.layout(split)
+        refreshItems(grid); grid.layout(split)
         notifyResize()
       },
       end(ev) {
@@ -551,7 +582,7 @@ function make_editable(model, container, grid, state, onCommit, onSelect) {
         }
         container.classList.remove("muuri-no-select")
         ev.target.style.removeProperty("z-index")
-        grid.refreshItems(); grid.layout()
+        refreshItems(grid); grid.layout()
         sync_layout()
         notifyResize(true)
       }
@@ -615,7 +646,10 @@ function make_editable(model, container, grid, state, onCommit, onSelect) {
   // Committing on "move" would send a layout for every slot a tile passes through mid-drag.
   grid
     .on("dragInit", () => container.classList.remove("muuri-no-select"))
-    .on("dragStart", item => onSelect(item.getElement()))
+    .on("dragStart", item => {
+      if (model.compact_rows) { container.classList.add("muuri-editing") }
+      onSelect(item.getElement())
+    })
     .on("dragEnd", () => {
       container.classList.remove("muuri-no-select")
       sync_layout()
@@ -777,6 +811,8 @@ export async function render({model, el, view}) {
   const grid = new Muuri(container, {
     dragEnabled: !!model.editable,
     dragHandle: ".muuri-handle.drag",
+    // Muuri starts on pointerdown by default, which would expand the row on a click.
+    dragStartPredicate: (item, event) => Muuri.ItemDrag.defaultStartPredicate(item, event, {distance: model.compact_rows ? 3 : 0}),
     layout: (...args) => {
       if (rowsMode()) { return layoutRows(...args) }
       packed = null
@@ -844,7 +880,7 @@ export async function render({model, el, view}) {
 
   function reclampAll() {
     if (fitDisplayWidths()) {
-      grid.refreshItems()
+      refreshItems(grid)
       grid.layout()
     }
   }
@@ -854,6 +890,58 @@ export async function render({model, el, view}) {
   let activeBreakpoint = null
   let toolbarUI = null
   let displayed = {band: null, source: "base", sig: null}
+
+  function naturalWidth(el, i, minWidth, gap, available) {
+    const content = observed.get(el)
+    const hint = model._compact_widths[i]
+    if (!hint || !content || fillsWidth(content.child_model)) { return null }
+    let width = content.naturalWidth
+    if (hint === "auto") {
+      if (!width || width + gap >= available) { return null }
+    } else {
+      // Account for stylesheets overriding the default card padding and border.
+      const style = getComputedStyle(el)
+      width = hint - (model.card ? 10 : 0) + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+        + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth)
+    }
+    return Math.max(minWidth, width + gap)
+  }
+
+  grid.on("layoutStart", items => {
+    container.classList.remove("muuri-compact")
+    if (!model.compact_rows || !items.length) { return }
+    const width = gridWidth(grid)
+    if (!width) { return }
+    const custom = displayed.source === "custom" ? model.responsive_layouts[displayed.band] : null
+    const cells = items.map(item => {
+      const el = item.getElement()
+      const i = ids.indexOf(el.dataset.id)
+      const {left: x, top: y} = item.getPosition()
+      const {width: w, height: h} = outerSize(item)
+      const gap = w - item.getWidth()
+      const spec = "max_width" in (custom?.[i] ?? {}) ? custom[i] : model.layout[i] ?? {}
+      const cap = spec.max_width
+      const maxWidth = Number.isFinite(cap) && cap > 0 ? cap + gap : null
+      const minWidth = minimumWidth(el, gap, minColWidth())
+      // A child max_width may already have clamped the cell before packing.
+      const span = parseFloat(el.dataset.fitWidth || el.dataset.width)
+      const available = el.dataset.maxWidth ? width * span / 100 : w
+      const natural = "max_width" in spec ? null : naturalWidth(el, i, minWidth, gap, available)
+      return {x, y, w, h, maxWidth, naturalWidth: natural, available, minWidth, gap}
+    })
+    const {rects, height} = compactRows(cells, width)
+    if (rects.every((r, i) => r === cells[i])) { return }
+    container.style.setProperty("--tile-compact-height", layoutHeight(grid, height))
+    rects.forEach(({x, y, w, gap}, i) => {
+      const el = items[i].getElement()
+      const cell = cells[i]
+      el.classList.toggle("muuri-compacted", rects[i] !== cell)
+      if (rects[i] === cell) { return }
+      el.style.setProperty("--tile-compact-width", `${w - gap}px`)
+      el.style.setProperty("--tile-compact-offset", `${x - cell.x}px ${y - cell.y}px`)
+    })
+    container.classList.add("muuri-compact")
+  })
 
   function referenceWidth() {
     if (model.reference_width) { return model.reference_width }
@@ -941,7 +1029,7 @@ export async function render({model, el, view}) {
       // Tile widths are percentages that follow the container, but Muuri keeps
       // the positions it computed at the old width until it lays out again.
       if (!refreshLayout() && relayout && !state.interacting && container.clientWidth) {
-        grid.refreshItems()
+        refreshItems(grid)
         grid.layout(true)
       }
     })
@@ -966,23 +1054,54 @@ export async function render({model, el, view}) {
   const observed = new Map()
   const dirty = new Set()
   let remeasureTimer = null
-  const contentObserver = new ResizeObserver((entries) => {
-    for (const entry of entries) { dirty.add(entry.target) }
+  function markDirty(child) {
+    dirty.add(child)
     if (remeasureTimer === null) { remeasureTimer = setTimeout(remeasure, REMEASURE_MS) }
+  }
+  const contentObserver = new ResizeObserver(entries => {
+    for (const entry of entries) { markDirty(entry.target) }
   })
 
-  function observeContent(item_el, child, child_model) {
-    const current = observed.get(item_el)
-    if (current?.child !== child) {
-      if (current) { contentObserver.unobserve(current.child) }
-      contentObserver.observe(child)
+  // A pane can inherit horizontal stretching from the plot it wraps.
+  function fillsWidth(child_model) {
+    return ["stretch_width", "stretch_both", "scale_width", "scale_both"].includes(child_model.sizing_mode)
+  }
+
+  function watchIntrinsicWidth(content, i) {
+    const {child, child_model} = content
+    if (!model.compact_rows || model._compact_widths[i] !== "auto" || fillsWidth(child_model)) {
+      content.mutations?.disconnect()
+      content.mutations = null
+      content.naturalWidth = null
+      return
     }
-    observed.set(item_el, {child, child_model})
+    markDirty(child)
+    if (content.mutations) { return }
+    // Replacing text can leave the child's border box exactly the same size.
+    content.mutations = new MutationObserver(() => markDirty(child))
+    content.mutations.observe(child.shadowRoot ?? child, {childList: true, characterData: true, subtree: true})
+  }
+
+  model.on(["compact_rows", "_compact_widths", "card"], () => {
+    for (const [el, content] of observed) { watchIntrinsicWidth(content, ids.indexOf(el.dataset.id)) }
+    grid.layout(true)
+  })
+
+  function observeContent(item_el, child, child_model, i) {
+    let content = observed.get(item_el)
+    if (content?.child !== child) {
+      unobserveContent(item_el)
+      contentObserver.observe(child)
+      content = {child, child_model}
+      observed.set(item_el, content)
+    }
+    watchIntrinsicWidth(content, i)
   }
 
   function unobserveContent(item_el) {
     const current = observed.get(item_el)
     if (!current) { return }
+    current.mutations?.disconnect()
     contentObserver.unobserve(current.child)
     dirty.delete(current.child)
     observed.delete(item_el)
@@ -996,17 +1115,31 @@ export async function render({model, el, view}) {
       return
     }
     const tiles = []
-    for (const [item_el, {child, child_model}] of observed) {
-      if (!dirty.has(child)) { continue }
-      if (!item_el.hasAttribute(CONTENT_HEIGHT) || !item_el.isConnected || !grid.getItem(item_el)?.isVisible()) { continue }
-      tiles.push({item_el, child, child_model, previous: item_el.style.height})
+    const intrinsic = []
+    for (const [item_el, content] of observed) {
+      const {child, child_model} = content
+      if (!dirty.has(child) || !item_el.isConnected || !grid.getItem(item_el)?.isVisible()) { continue }
+      if (content.mutations) { intrinsic.push({item_el, content, width: item_el.style.width}) }
+      if (item_el.hasAttribute(CONTENT_HEIGHT)) {
+        tiles.push({item_el, child, child_model, previous: item_el.style.height})
+      }
     }
     dirty.clear()
+    // Measure the whole card, including padding and child margins, independently
+    // of the current column. Batch writes and reads before restoring the cells.
+    for (const {item_el} of intrinsic) { item_el.style.setProperty("width", "max-content", "important") }
+    let changed = false
+    for (const {item_el, content} of intrinsic) {
+      const width = item_el.offsetWidth
+      if (Math.abs(width - content.naturalWidth) <= 1) { continue }
+      content.naturalWidth = width
+      changed = true
+    }
+    for (const {item_el, width} of intrinsic) { item_el.style.width = width }
     // Tiles are absolutely positioned, so clearing every height before reading
     // any of them costs a single forced layout.
     for (const tile of tiles) { tile.item_el.style.height = "" }
     for (const tile of tiles) { tile.height = getInitialHeight(tile.child, tile.child_model, tile.item_el) }
-    let changed = false
     for (const {item_el, height, previous} of tiles) {
       if (!height) {
         item_el.style.height = previous
@@ -1017,7 +1150,7 @@ export async function render({model, el, view}) {
       changed = changed || item_el.style.height !== previous
     }
     if (changed && !refreshLayout()) {
-      grid.refreshItems()
+      refreshItems(grid)
       grid.layout()
     }
   }
@@ -1025,7 +1158,7 @@ export async function render({model, el, view}) {
   model.on("gap", () => {
     applyGap()
     fitDisplayWidths()
-    grid.refreshItems()
+    refreshItems(grid)
     if (!refreshLayout(true)) { grid.layout() }
   })
 
@@ -1034,6 +1167,7 @@ export async function render({model, el, view}) {
     observer.disconnect()
     edgeObserver.disconnect()
     contentObserver.disconnect()
+    for (const content of observed.values()) { content.mutations?.disconnect() }
     observed.clear()
     dirty.clear()
     clearTimeout(remeasureTimer)
@@ -1043,7 +1177,7 @@ export async function render({model, el, view}) {
   })
   // Anchored at the press, since a fast drag may reach its target by the first sort check.
   grid.on("dragStart", (_, event) => { heading = event ? startHeading(event) : null })
-  model.on("min_col_width", () => { reclampAll(); refreshLayout() })
+  model.on("min_col_width", () => { reclampAll(); refreshLayout(model.compact_rows) })
   model.on("layout_mode", () => {
     grid._settings.dragSortHeuristics.minBounceBackAngle = rowsMode() ? 0 : 1
     if (!refreshLayout()) { grid.layout() }
@@ -1080,6 +1214,7 @@ export async function render({model, el, view}) {
       // Until a reference width exists the first AUTO edit defines the base.
       (!model.reference_width && activeBreakpoint === null)
     )
+    applyWidthHints(layout, editsBase ? model.layout : model.responsive_layouts?.[band])
     if (editsBase) {
       flags.layout_from_client = true
       model.layout = layout
@@ -1176,7 +1311,7 @@ export async function render({model, el, view}) {
         if (item) { grid.move(item, index, {layout: false}) }
       }
       fitDisplayWidths()
-      grid.refreshItems()
+      refreshItems(grid)
       grid.layout()
     } finally {
       state.applying = false
@@ -1309,7 +1444,7 @@ export async function render({model, el, view}) {
     }
     unsized.clear()
     reclampAll()
-    grid.refreshItems()
+    refreshItems(grid)
     grid.layout(true)
     refreshLayout(true)
   }
@@ -1363,7 +1498,7 @@ export async function render({model, el, view}) {
           existing.removeAttribute("data-max-width")
         }
         child_to_item.set(child, existing)
-        observeContent(existing, child, child_model)
+        observeContent(existing, child, child_model, i)
         continue
       }
       const item = create_item(child)
@@ -1375,7 +1510,7 @@ export async function render({model, el, view}) {
         item.setAttribute("data-max-width", child_model.max_width.toString())
       }
       container.appendChild(item)
-      observeContent(item, child, child_model)
+      observeContent(item, child, child_model, i)
       if (mid) { model_id_to_item.set(mid, item) }
       added.push(item)
       added_models.push(child_model)
@@ -1442,7 +1577,7 @@ export async function render({model, el, view}) {
       grid.refreshSortData()
       grid.sort("id", {layout: false})
       fitDisplayWidths()
-      grid.refreshItems()
+      refreshItems(grid)
       grid.layout()
       // Resolve before revealing new tiles so narrow screens never flash the base layout.
       if (added.length) { refreshLayout(true) }
@@ -1479,6 +1614,7 @@ export async function render({model, el, view}) {
     if (model.local_save) {
       const saved = getFromLS(model.name)
       if (saved && Array.isArray(saved) && saved.length) {
+        applyWidthHints(saved, model.layout)
         flags.layout_from_client = true
         model.layout = saved
         flags.layout_from_client = false
@@ -1493,6 +1629,9 @@ export async function render({model, el, view}) {
       if (model.breakpoints?.length) {
         const savedResponsive = getFromLS(`${model.name}::responsive`)
         if (savedResponsive && typeof savedResponsive === "object") {
+          for (const [band, layout] of Object.entries(savedResponsive)) {
+            if (Array.isArray(layout)) { applyWidthHints(layout, model.responsive_layouts[band]) }
+          }
           flags.responsive_from_client = true
           model.responsive_layouts = savedResponsive
           flags.responsive_from_client = false
