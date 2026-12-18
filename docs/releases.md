@@ -1,5 +1,15 @@
 # Releases
 
+## Version 0.8.0
+
+### New Features
+
+- **Compact rows**: `TileGrid(compact_rows=True)` reflows rows of width-limited tiles so more fit across the grid, instead of leaving most of each row empty. ([#33](https://github.com/panel-extensions/panel-tiles/pull/33))
+
+### Bug Fixes
+
+- **Breakpoint preview outline**: previewing a breakpoint band marks the screen's edges quietly, and only when the band is narrower than the grid's space, instead of framing the whole grid in the primary colour. ([#32](https://github.com/panel-extensions/panel-tiles/pull/32))
+
 ## Version 0.7.0
 
 ### New Features
