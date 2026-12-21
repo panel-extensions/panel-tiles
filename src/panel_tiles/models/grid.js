@@ -717,6 +717,20 @@ function createBreakpointToolbar(breakpoints, container, onSelect, onReset) {
   return {toolbar, setActive, update}
 }
 
+/**
+ * Waits until `container` is in the document and resolves whether this render
+ * still owns it. Bokeh renders children into parents that are not attached yet
+ * (a pane React mounts a frame later), and Muuri throws on a detached container.
+ */
+async function attached(container, el, view) {
+  while (!container.isConnected) {
+    const superseded = container.parentNode !== el || (view.container != null && view.container !== el)
+    if (view.is_destroyed || superseded) { return false }
+    await new Promise(resolve => requestAnimationFrame(resolve))
+  }
+  return true
+}
+
 export async function render({model, el, view}) {
   const container = document.createElement("div")
   container.className = "muuri-grid"
@@ -808,6 +822,7 @@ export async function render({model, el, view}) {
     return {index, action: "move"}
   }
 
+  if (!container.isConnected && !await attached(container, el, view)) { return }
   const grid = new Muuri(container, {
     dragEnabled: !!model.editable,
     dragHandle: ".muuri-handle.drag",
