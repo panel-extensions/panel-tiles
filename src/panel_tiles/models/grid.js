@@ -1599,10 +1599,18 @@ export async function render({model, el, view}) {
     }
   })
 
+  // An `objects` change that arrives while Panel still builds the views of an
+  // earlier one is reported with that earlier pass, before its new children
+  // have views. Their pass reports the same array again, so only an array
+  // whose children all had views counts as handled.
+  const markHandled = (children) => {
+    if (children.every(c => c != null)) { last_children = view.model.data.objects }
+  }
+
   model.on("objects", async () => {
     const children = model.get_child("objects")
     if (last_children == view.model.data.objects) { return }
-    last_children = view.model.data.objects
+    markHandled(children)
     await reconcile(children)
   })
 
@@ -1646,7 +1654,7 @@ export async function render({model, el, view}) {
 
     const children = model.get_child("objects")
     if (children && children.length && children.some(c => c != null)) {
-      last_children = view.model.data.objects
+      markHandled(children)
       await reconcile(children, true)
       window.dispatchEvent(new Event("resize"))
     }
