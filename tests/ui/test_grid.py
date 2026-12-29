@@ -1189,3 +1189,48 @@ def test_grid_close_hide_commits_hidden_tile(page):
     items.nth(1).locator(".muuri-handle.close").click()
 
     wait_until(lambda: [spec["visible"] for spec in grid.layout] == [True, False, True], page)
+
+
+# Holds the grid's child view passes, after they build their views, until `window.openPass()`.
+HOLD_CHILD_PASSES = """(id) => {
+  const views = []
+  const walk = (v) => { if (v.model.id === id) { views.push(v) } for (const c of v.child_views ?? []) { walk(c) } }
+  for (const root of Bokeh.index.roots ?? []) { walk(root) }
+  const view = views[0]
+  let open
+  const gate = new Promise((resolve) => { open = resolve })
+  window.openPass = open
+  const build = view.build_child_views.bind(view)
+  view.build_child_views = async () => {
+    const created = await build()
+    await gate
+    return created
+  }
+}"""
+
+DATA_OBJECTS = """(id) => {
+  const views = []
+  const walk = (v) => { if (v.model.id === id) { views.push(v) } for (const c of v.child_views ?? []) { walk(c) } }
+  for (const root of Bokeh.index.roots ?? []) { walk(root) }
+  return views[0].model.data.objects.length
+}"""
+
+
+def test_grid_shows_tiles_added_while_the_last_addition_renders(page):
+    grid = TileGrid(objects=[Markdown("Tile 0")], editable=False, local_save=False, width=600)
+    serve_component(page, grid)
+    items = page.locator(".muuri-grid-item")
+    expect(items).to_have_count(1)
+    model_id = next(iter(grid._models.values()))[0].id
+    page.evaluate(HOLD_CHILD_PASSES, model_id)
+
+    # Two changes reach the browser in separate messages; the second arrives
+    # while the grid still renders the tile the first one added.
+    grid.append(Markdown("Tile 1"))
+    wait_until(lambda: page.evaluate(DATA_OBJECTS, model_id) == 2, page)
+    grid.append(Markdown("Tile 2"))
+    wait_until(lambda: page.evaluate(DATA_OBJECTS, model_id) == 3, page)
+    page.evaluate("window.openPass()")
+
+    expect(items).to_have_count(3)
+    expect(page.locator(".muuri-grid-item", has_text="Tile 2")).to_be_visible()
