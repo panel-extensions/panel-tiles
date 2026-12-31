@@ -53,6 +53,7 @@ docs = ["py311", "doc"]
 # =============================================
 
 [feature.test-core.dependencies]
+linkify-it-py = "<3" # 3.0 breaks markdown-it-py's linkify, which Panel's Markdown uses
 pytest = ">=6"
 pytest-asyncio = "*"
 pytest-cov = "*"
