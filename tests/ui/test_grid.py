@@ -68,6 +68,58 @@ def test_grid_shows_other_tiles_when_one_fails_to_render(page):
     wait_until(lambda: items.evaluate_all("(els) => els.map((el) => el.style.opacity)") == ["", ""], page)
 
 
+# Detaches the first TileGrid view from the page while it renders and attaches
+# it again a few frames later, as when Bokeh renders a child into a parent that
+# React mounts after its children changed.
+DETACH_GRID_RENDER = """
+const timer = setInterval(() => {
+  let ESMView
+  try {
+    ESMView = window.Bokeh.Models.get("panel.models.esm.ReactiveESM").prototype.default_view
+  } catch {
+    return
+  }
+  clearInterval(timer)
+  const getter = Object.getOwnPropertyDescriptor(ESMView.prototype, "render_fn").get
+  let detached = false
+  Object.defineProperty(ESMView.prototype, "render_fn", {
+    get() {
+      const fn = getter.call(this)
+      const view = this
+      const parent = view.el.parentNode
+      if (fn == null || detached || view.model.class_name !== "TileGrid" || parent == null) {
+        return fn
+      }
+      return (props) => {
+        detached = true
+        const next = view.el.nextSibling
+        view.el.remove()
+        let frames = 3
+        const attach = () => frames-- > 0 ? requestAnimationFrame(attach) : parent.insertBefore(view.el, next)
+        requestAnimationFrame(attach)
+        return fn(props)
+      }
+    },
+  })
+}, 1)
+"""
+
+
+def test_grid_rendered_while_detached_lays_out_once_attached(page):
+    page.add_init_script(DETACH_GRID_RENDER)
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    grid = TileGrid(objects=[Markdown("A"), Markdown("B")], editable=False, local_save=False)
+
+    serve_component(page, Column(grid))
+
+    expect(page.locator(".muuri-grid")).to_have_class(re.compile(r"\bmuuri\b"))
+    items = page.locator(".muuri-grid-item")
+    expect(items).to_have_count(2)
+    wait_until(lambda: items.nth(0).bounding_box() != items.nth(1).bounding_box(), page)
+    assert errors == []
+
+
 def test_grid_removed_from_the_page_is_destroyed(page):
     grid = TileGrid(objects=[Markdown("Tile")], editable=False, local_save=False)
     layout = Column(grid)
