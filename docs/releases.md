@@ -1,5 +1,12 @@
 # Releases
 
+## Version 0.8.1
+
+### Bug Fixes
+
+- **Tiles added during a render**: tiles added while the grid is still rendering an earlier addition now show, instead of staying hidden until the next layout change. ([#36](https://github.com/panel-extensions/panel-tiles/pull/36))
+- **Grids rendered before they are on the page**: a grid rendered into a container that isn't in the document yet, as when a pane mounts a frame after its children, now waits until the container is attached before laying out. It used to raise "Container element must be an existing DOM element" and stay empty. ([#35](https://github.com/panel-extensions/panel-tiles/pull/35))
+
 ## Version 0.8.0
 
 ### New Features
