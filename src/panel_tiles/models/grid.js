@@ -823,6 +823,11 @@ export async function render({model, el, view}) {
   }
 
   if (!container.isConnected && !await attached(container, el, view)) { return }
+  // Muuri's default packer computes layouts in web workers, so a tile revealed
+  // right after `grid.layout()` would be drawn where it was (the grid's corner
+  // for a new tile) until the result arrives, and for as long as a busy main
+  // thread keeps it from arriving. Packing on the main thread places it first.
+  const packer = new Muuri.Packer(0)
   const grid = new Muuri(container, {
     dragEnabled: !!model.editable,
     dragHandle: ".muuri-handle.drag",
@@ -831,8 +836,8 @@ export async function render({model, el, view}) {
     layout: (...args) => {
       if (rowsMode()) { return layoutRows(...args) }
       packed = null
-      Muuri.defaultPacker.setOptions({fillGaps: model.fill_gaps})
-      return Muuri.defaultPacker.createLayout(...args)
+      packer.setOptions({fillGaps: model.fill_gaps})
+      return packer.createLayout(...args)
     },
     // The ResizeObserver below lays the grid out when its width changes.
     layoutOnResize: false,
@@ -893,10 +898,33 @@ export async function render({model, el, view}) {
     return changed
   }
 
+  // Tiles added but not shown yet, which have no place of their own to move from.
+  const unrevealed = new Set()
+  // Whether any tile of this grid has been on screen yet.
+  let seen = false
+
+  function markSeen() {
+    seen = seen || (!isHidden() && grid.getItems().some(
+      item => item.isVisible() && !unrevealed.has(item.getElement())
+    ))
+  }
+
+  // Muuri slides each tile from where it was to its new place. Until a tile
+  // of the grid has been on screen (its first render, tiles added to an empty
+  // or hidden grid), or when every tile is replaced at once, there is nothing
+  // to slide from: each tile would start at the grid's corner, be shown part
+  // of the way there, and jump to its place if the page is busy meanwhile, so
+  // it is placed at once instead.
+  function layoutGrid(instant = false) {
+    const items = grid.getItems()
+    const fresh = items.length > 0 && items.every(item => unrevealed.has(item.getElement()))
+    grid.layout(instant || fresh || !seen)
+  }
+
   function reclampAll() {
     if (fitDisplayWidths()) {
       refreshItems(grid)
-      grid.layout()
+      layoutGrid()
     }
   }
 
@@ -1166,7 +1194,7 @@ export async function render({model, el, view}) {
     }
     if (changed && !refreshLayout()) {
       refreshItems(grid)
-      grid.layout()
+      layoutGrid()
     }
   }
 
@@ -1174,7 +1202,7 @@ export async function render({model, el, view}) {
     applyGap()
     fitDisplayWidths()
     refreshItems(grid)
-    if (!refreshLayout(true)) { grid.layout() }
+    if (!refreshLayout(true)) { layoutGrid() }
   })
 
   model.on("remove", () => {
@@ -1195,9 +1223,9 @@ export async function render({model, el, view}) {
   model.on("min_col_width", () => { reclampAll(); refreshLayout(model.compact_rows) })
   model.on("layout_mode", () => {
     grid._settings.dragSortHeuristics.minBounceBackAngle = rowsMode() ? 0 : 1
-    if (!refreshLayout()) { grid.layout() }
+    if (!refreshLayout()) { layoutGrid() }
   })
-  model.on("fill_gaps", () => grid.layout())
+  model.on("fill_gaps", () => layoutGrid())
   model.on("wrap_shrink", () => refreshLayout())
   model.on("responsive_mode", () => refreshLayout())
   model.on("reference_width", () => {
@@ -1327,7 +1355,7 @@ export async function render({model, el, view}) {
       }
       fitDisplayWidths()
       refreshItems(grid)
-      grid.layout()
+      layoutGrid()
     } finally {
       state.applying = false
     }
@@ -1462,6 +1490,7 @@ export async function render({model, el, view}) {
     refreshItems(grid)
     grid.layout(true)
     refreshLayout(true)
+    markSeen()
   }
 
   async function reconcile(children, initial=false) {
@@ -1474,6 +1503,7 @@ export async function render({model, el, view}) {
       if (next_model_ids.has(mid)) { continue }
       model_id_to_item.delete(mid)
       unsized.delete(item)
+      unrevealed.delete(item)
       unobserveContent(item)
       for (const [child, it] of child_to_item.entries()) {
         if (it === item) { child_to_item.delete(child); break }
@@ -1518,6 +1548,7 @@ export async function render({model, el, view}) {
       }
       const item = create_item(child)
       item.style.opacity = "0"
+      unrevealed.add(item)
       if (child_model?.min_width) {
         item.setAttribute("data-min-width", child_model.min_width.toString())
       }
@@ -1593,14 +1624,16 @@ export async function render({model, el, view}) {
       grid.sort("id", {layout: false})
       fitDisplayWidths()
       refreshItems(grid)
-      grid.layout()
+      layoutGrid()
       // Resolve before revealing new tiles so narrow screens never flash the base layout.
       if (added.length) { refreshLayout(true) }
       showSelected()
     } finally {
       for (const item_el of added) {
         item_el.style.opacity = ""
+        unrevealed.delete(item_el)
       }
+      markSeen()
     }
   }
 
