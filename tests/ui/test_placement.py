@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 pytest.importorskip("playwright")
@@ -107,26 +109,30 @@ def test_grid_places_tiles_without_sliding_on_first_render(page, busy):
 def test_grid_places_tiles_added_to_an_empty_grid_without_sliding(page, busy):
     grid = TileGrid(objects=[], local_save=False, width=400)
     serve_component(page, grid)
-    page.wait_for_timeout(500)
+    expect(page.locator(".muuri-grid")).to_have_class(re.compile(r"\bmuuri\b"))
     page.evaluate(f"({TRACK_TILES})({busy})")
 
     grid.objects = tiles(4)
     final = settle(page, 4)
 
+    assert len(set(final.values())) == 4
     assert tiles_away_from(page, final) == []
 
 
-def test_grid_places_tiles_of_a_hidden_grid_without_sliding_when_shown(page):
+@pytest.mark.parametrize("busy", [0, 1000])
+def test_grid_places_tiles_of_a_hidden_grid_without_sliding_when_shown(page, busy):
     grid = TileGrid(objects=tiles(4), local_save=False, width=400)
     parent = Column(grid, visible=False)
     serve_component(page, parent)
-    expect(page.locator(".muuri-grid-item")).to_have_count(4)
-    page.wait_for_timeout(500)
-    page.evaluate(f"({TRACK_TILES})(0)")
+    items = page.locator(".muuri-grid-item")
+    expect(items).to_have_count(4)
+    wait_until(lambda: items.evaluate_all("(els) => els.map((el) => el.style.opacity)") == [""] * 4, page)
+    page.evaluate(f"({TRACK_TILES})({busy})")
 
     parent.visible = True
     final = settle(page, 4)
 
+    assert len(set(final.values())) == 4
     assert tiles_away_from(page, final) == []
 
 
@@ -136,6 +142,24 @@ def test_grid_animates_tiles_making_room_for_one_added_once_shown(page):
     page.evaluate(f"({TRACK_TILES})(0)")
     before = settle(page, 3)
 
+    grid.insert(0, Markdown("Tile 3", width=150, height=80))
+    final = settle(page, 4)
+
+    moved = {t["id"] for t in tiles_away_from(page, final) if t["animating"]}
+    assert moved == set(before)
+
+
+def test_grid_animates_tiles_making_room_once_shown_through_layout(page):
+    hidden = [{"index": i, "width": 30, "height": 80, "visible": False} for i in range(3)]
+    grid = TileGrid(objects=tiles(3), layout=hidden, local_save=False, width=400)
+    serve_component(page, grid)
+    items = page.locator(".muuri-grid-item")
+    expect(items).to_have_count(3)
+    wait_until(lambda: items.evaluate_all("(els) => els.map((el) => el.style.opacity)") == [""] * 3, page)
+    page.evaluate(f"({TRACK_TILES})(0)")
+
+    grid.layout = [dict(spec, visible=True) for spec in hidden]
+    before = settle(page, 3)
     grid.insert(0, Markdown("Tile 3", width=150, height=80))
     final = settle(page, 4)
 

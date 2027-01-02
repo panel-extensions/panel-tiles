@@ -73,7 +73,7 @@ function exportLayout(grid, modelIds) {
       height = parseFloat(height)
     }
     const width = parseFloat(el.getAttribute("data-width")) || 100
-    // A hide applies with the next layout, which the default packer computes asynchronously.
+    // A hide applies with the next layout, so isVisible() lags while that layout is deferred.
     layout[modelIdx] = {
       index: visualIdx, width, height, visible: item.isActive()
     }
@@ -1356,6 +1356,7 @@ export async function render({model, el, view}) {
       fitDisplayWidths()
       refreshItems(grid)
       layoutGrid()
+      markSeen()
     } finally {
       state.applying = false
     }
