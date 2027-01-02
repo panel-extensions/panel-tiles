@@ -1,5 +1,11 @@
 # Releases
 
+## Version 0.8.2
+
+### Bug Fixes
+
+- **Tiles place at once on load**: new tiles now appear directly in their place until the grid has shown one, instead of sliding in from the corner, so a page that fills its grid while loading no longer shifts. ([#40](https://github.com/panel-extensions/panel-tiles/pull/40))
+
 ## Version 0.8.1
 
 ### Bug Fixes
